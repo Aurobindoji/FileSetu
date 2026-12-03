@@ -38,6 +38,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
@@ -45,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,19 +59,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val selectedTab = mutableIntStateOf(0)
+
     private val permLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         Store.init(this)
+        publishShareShortcut()
         askPermissions()
         handleShare(intent)
         setContent {
@@ -80,7 +97,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleShare(intent)
+    }
+
+    /** Registers a Direct Share shortcut so Android Sharesheet (Pixel / WhatsApp / Telegram / Scanners) surfaces FileSetu prominently. */
+    private fun publishShareShortcut() {
+        runCatching {
+            val shortcut = ShortcutInfoCompat.Builder(this, "share_to_pc")
+                .setShortLabel("FileSetu")
+                .setLongLabel("FileSetu — PC को भेजें")
+                .setIcon(IconCompat.createWithResource(this, R.mipmap.ic_launcher))
+                .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW))
+                .setCategories(setOf("app.filesetu.category.SHARE_TARGET"))
+                .setLongLived(true)
+                .build()
+            ShortcutManagerCompat.pushDynamicShortcut(this, shortcut)
+        }
     }
 
     private fun askPermissions() {
@@ -90,21 +123,61 @@ class MainActivity : ComponentActivity() {
         if (need.isNotEmpty()) permLauncher.launch(need.toTypedArray())
     }
 
-    /** Files (or plain text) shared from WhatsApp, Gallery, file manager etc. go to the outbox and the server starts. */
+    /** Files (or plain text) shared from WhatsApp, Telegram, Scanner, Gallery, file manager etc. go to the outbox and the server starts. */
     private fun handleShare(intent: Intent?) {
         intent ?: return
         val uris = mutableListOf<Uri>()
         when (intent.action) {
-            Intent.ACTION_SEND -> intentUri(intent)?.let { uris += it }
-            Intent.ACTION_SEND_MULTIPLE -> uris += intentUris(intent)
+            Intent.ACTION_SEND -> {
+                intentUri(intent)?.let { uris += it }
+                if (uris.isEmpty()) intent.data?.let { uris += it }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                uris += intentUris(intent)
+            }
             else -> return
         }
-        intent.clipData?.let { cd -> for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { uris += it } }
+        intent.clipData?.let { cd ->
+            for (i in 0 until cd.itemCount) {
+                cd.getItemAt(i).uri?.let { uris += it }
+            }
+        }
+        val uniqueUris = uris.distinct()
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-        if (uris.isEmpty() && !text.isNullOrBlank()) Store.addNote(fromPc = false, text = text.trim())
-        if (uris.isNotEmpty()) Store.addToOutbox(this, uris.distinct())
-        if ((uris.isNotEmpty() || !text.isNullOrBlank()) && !Store.running.value) TransferService.start(this)
+            ?: intent.clipData?.takeIf { uniqueUris.isEmpty() && it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        val mime = intent.type
         intent.action = null
+
+        if (uniqueUris.isEmpty() && text.isNullOrBlank()) return
+
+        // Switch immediately to the Transfer tab so shared items are visible
+        selectedTab.intValue = 0
+
+        if (!text.isNullOrBlank()) {
+            Store.addNote(fromPc = false, text = text.trim())
+        }
+        if (!Store.running.value) {
+            TransferService.start(this)
+        }
+
+        if (uniqueUris.isNotEmpty()) {
+            val activityCtx = this
+            scope.launch {
+                val count = withContext(Dispatchers.IO) {
+                    Store.stageSharedUris(activityCtx, uniqueUris, mime)
+                }
+                if (count > 0) {
+                    toast(
+                        tr(
+                            "$count फ़ाइलें PC को भेजने के लिए तैयार हैं",
+                            "$count file(s) ready to send to PC",
+                        ),
+                    )
+                }
+            }
+        } else {
+            toast(tr("Text PC को भेजने के लिए जोड़ा गया", "Text added to send to PC"))
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -153,6 +226,78 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun MainScreen() {
+        val lang by Store.lang.collectAsState()
+        val mbRecords by MbStore.records.collectAsState()
+        val givenOutCount = remember(mbRecords) { MbStore.currentlyGivenOut(mbRecords).size }
+        val en = lang == "en"
+        fun t(hi: String, enText: String) = if (en) enText else hi
+
+        val tab by selectedTab
+
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // App Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("FileSetu", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            "  v${BuildConfig.VERSION_NAME}",
+                            fontSize = 12.sp,
+                            color = Color.Gray,
+                            modifier = Modifier.padding(bottom = 3.dp),
+                        )
+                    }
+                    Text(
+                        t("PC ↔ मोबाइल ट्रांसफ़र व माप-पुस्तिका (MB) रजिस्टर", "PC ↔ phone transfer & Measurement Book (MB) register"),
+                        fontSize = 12.5.sp,
+                        color = Color.Gray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(onClick = { Store.setLang(if (en) "hi" else "en") }) {
+                    Text(if (en) "हिंदी" else "English")
+                }
+            }
+
+            // Two-tab bar: File Transfer | MB Register
+            TabRow(selectedTabIndex = tab) {
+                Tab(
+                    selected = tab == 0,
+                    onClick = { selectedTab.intValue = 0 },
+                    text = {
+                        Text(
+                            t("फ़ाइल ट्रांसफ़र", "File Transfer"),
+                            fontWeight = if (tab == 0) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    },
+                )
+                Tab(
+                    selected = tab == 1,
+                    onClick = { selectedTab.intValue = 1 },
+                    text = {
+                        val suffix = if (givenOutCount > 0) " ($givenOutCount)" else ""
+                        Text(
+                            t("माप-पुस्तिका (MB)", "MB Register") + suffix,
+                            fontWeight = if (tab == 1) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    },
+                )
+            }
+
+            if (tab == 0) {
+                TransferTab(en = en, modifier = Modifier.weight(1f))
+            } else {
+                MbRegisterTab(activity = this@MainActivity, en = en, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+
+    @Composable
+    private fun TransferTab(en: Boolean, modifier: Modifier = Modifier) {
         val running by Store.running.collectAsState()
         val port by Store.port.collectAsState()
         val pin by Store.pin.collectAsState()
@@ -161,8 +306,7 @@ class MainActivity : ComponentActivity() {
         val notes by Store.notes.collectAsState()
         val status by Store.status.collectAsState()
         val error by Store.error.collectAsState()
-        val lang by Store.lang.collectAsState()
-        val en = lang == "en"
+        val staging by Store.stagingCount.collectAsState()
         fun t(hi: String, enText: String) = if (en) enText else hi
 
         var addrs by remember { mutableStateOf(localAddresses(this@MainActivity)) }
@@ -191,29 +335,15 @@ class MainActivity : ComponentActivity() {
         }
 
         LazyColumn(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
+            modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text("FileSetu", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text("  v${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = Color.Gray,
-                                modifier = Modifier.padding(bottom = 4.dp))
-                        }
-                        Text(t("PC ↔ मोबाइल फ़ाइल ट्रांसफ़र — बिना internet", "PC ↔ phone file transfer — no internet"),
-                            fontSize = 14.sp, color = Color.Gray)
-                    }
-                    TextButton(onClick = { Store.setLang(if (en) "hi" else "en") }) { Text(if (en) "हिंदी" else "English") }
-                }
-            }
+            item { Spacer(Modifier.height(4.dp)) }
 
             item {
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = if (running) Color(0xFFE8F5E9) else Color(0xFFF1F3F6)
+                        containerColor = if (running) Color(0xFFE8F5E9) else Color(0xFFF1F3F6),
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -222,8 +352,10 @@ class MainActivity : ComponentActivity() {
                             Text(t("PC के Chrome / Edge में यह पता खोलें:", "Open this address in Chrome / Edge on the PC:"), fontSize = 15.sp)
                             if (addrs.isEmpty()) {
                                 Text(
-                                    t("कोई नेटवर्क नहीं मिला। Hotspot चालू करें, या Wi-Fi से जुड़ें, या USB cable लगाकर USB tethering चालू करें।",
-                                        "No network found. Turn on Hotspot, join Wi-Fi, or connect a USB cable and turn on USB tethering."),
+                                    t(
+                                        "कोई नेटवर्क नहीं मिला। Hotspot चालू करें, या Wi-Fi से जुड़ें, या USB cable लगाकर USB tethering चालू करें।",
+                                        "No network found. Turn on Hotspot, join Wi-Fi, or connect a USB cable and turn on USB tethering.",
+                                    ),
                                     color = Color(0xFFC62828),
                                 )
                             }
@@ -256,9 +388,12 @@ class MainActivity : ComponentActivity() {
                             Text("PIN:  $pin", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
                             if (status.isNotEmpty()) Text(status, fontSize = 14.sp, color = Color(0xFF2E7D32))
                             Text(
-                                t("${Store.IDLE_MINUTES} मिनट कोई काम न होने पर अपने-आप बंद हो जाएगा।",
-                                    "Stops by itself after ${Store.IDLE_MINUTES} idle minutes."),
-                                fontSize = 12.sp, color = Color.Gray,
+                                t(
+                                    "${Store.IDLE_MINUTES} मिनट कोई काम न होने पर अपने-आप बंद हो जाएगा।",
+                                    "Stops by itself after ${Store.IDLE_MINUTES} idle minutes.",
+                                ),
+                                fontSize = 12.sp,
+                                color = Color.Gray,
                             )
                             Button(
                                 onClick = { TransferService.stop(this@MainActivity) },
@@ -267,10 +402,12 @@ class MainActivity : ComponentActivity() {
                             ) { Text(t("बंद करें", "Stop"), fontSize = 18.sp) }
                         } else {
                             Text(
-                                t("1. PC को फ़ोन के Hotspot से जोड़ें (या दोनों एक Wi-Fi पर, या USB tethering)।\n" +
-                                    "2. नीचे \"चालू करें\" दबाएँ।\n3. PC के browser में दिखाया गया पता खोलें और PIN डालें।",
+                                t(
+                                    "1. PC को फ़ोन के Hotspot से जोड़ें (या दोनों एक Wi-Fi पर, या USB tethering)।\n" +
+                                        "2. नीचे \"चालू करें\" दबाएँ।\n3. PC के browser में दिखाया गया पता खोलें और PIN डालें।",
                                     "1. Connect the PC to the phone's Hotspot (or same Wi-Fi, or USB tethering).\n" +
-                                        "2. Tap \"Start\" below.\n3. Open the shown address in the PC browser and enter the PIN."),
+                                        "2. Tap \"Start\" below.\n3. Open the shown address in the PC browser and enter the PIN.",
+                                ),
                                 fontSize = 14.sp,
                             )
                             if (status.isNotEmpty()) Text(status, fontSize = 13.sp, color = Color.Gray)
@@ -292,8 +429,10 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Column(Modifier.padding(12.dp)) {
                             Text(
-                                t("बड़ी फ़ाइल के समय फ़ोन ट्रांसफ़र रोक सकता है। Battery optimization बंद कर दें।",
-                                    "The phone may pause big transfers. Turn off battery optimization."),
+                                t(
+                                    "बड़ी फ़ाइल के समय फ़ोन ट्रांसफ़र रोक सकता है। Battery optimization बंद कर दें।",
+                                    "The phone may pause big transfers. Turn off battery optimization.",
+                                ),
                                 fontSize = 13.sp,
                             )
                             TextButton(onClick = { openBatterySettings() }) { Text(t("Battery setting खोलें", "Open battery setting")) }
@@ -307,18 +446,32 @@ class MainActivity : ComponentActivity() {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         t("PC को भेजने के लिए", "To send to PC") + " (${outbox.size})",
-                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
                     )
                     if (outbox.isNotEmpty()) TextButton(onClick = { Store.clearOutbox() }) { Text(t("सब हटाएँ", "Clear")) }
+                }
+                if (staging > 0) {
+                    Text(
+                        t("शेयर की गई फ़ाइल तैयार हो रही है ($staging)…", "Preparing shared file ($staging)…"),
+                        fontSize = 13.sp,
+                        color = Color(0xFF1565C0),
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
                 }
                 OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
                     Text(t("+ फ़ाइल चुनें", "+ Choose files"))
                 }
                 if (outbox.isEmpty()) {
                     Text(
-                        t("या WhatsApp / Gallery / File Manager में Share → FileSetu दबाएँ।",
-                            "Or tap Share → FileSetu in WhatsApp / Gallery / File Manager."),
-                        fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp),
+                        t(
+                            "या WhatsApp / Telegram / Scanner / Gallery में Share → FileSetu दबाएँ।",
+                            "Or tap Share → FileSetu in WhatsApp / Telegram / Scanner / Gallery.",
+                        ),
+                        fontSize = 13.sp,
+                        color = Color.Gray,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
@@ -339,9 +492,11 @@ class MainActivity : ComponentActivity() {
                 Text(t("Text / Link (दोनों तरफ़)", "Text / Link (both ways)"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     OutlinedTextField(
-                        value = draft, onValueChange = { draft = it },
+                        value = draft,
+                        onValueChange = { draft = it },
                         placeholder = { Text(t("नंबर, link, छोटा नोट…", "Number, link, short note…")) },
-                        modifier = Modifier.weight(1f), maxLines = 4,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 4,
                     )
                     TextButton(
                         onClick = {
@@ -359,7 +514,8 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.weight(1f)) {
                         Text(
                             (if (n.fromPc) t("PC से", "From PC") else t("फ़ोन से", "From phone")) + " · " + timeFmt.format(Date(n.time)),
-                            fontSize = 11.sp, color = if (n.fromPc) Color(0xFF1565C0) else Color.Gray,
+                            fontSize = 11.sp,
+                            color = if (n.fromPc) Color(0xFF1565C0) else Color.Gray,
                         )
                         SelectionContainer { Text(n.text, maxLines = 6, overflow = TextOverflow.Ellipsis) }
                     }
@@ -394,8 +550,12 @@ class MainActivity : ComponentActivity() {
                 HorizontalDivider()
             }
             item {
-                Text("FileSetu v${BuildConfig.VERSION_NAME}", fontSize = 11.sp, color = Color.Gray,
-                    modifier = Modifier.padding(top = 12.dp))
+                Text(
+                    "FileSetu v${BuildConfig.VERSION_NAME}",
+                    fontSize = 11.sp,
+                    color = Color.Gray,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
                 Spacer(Modifier.height(24.dp))
             }
         }

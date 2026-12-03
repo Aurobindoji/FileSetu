@@ -19,6 +19,8 @@ import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
@@ -150,6 +152,40 @@ class TransferServer(private val ctx: Context) {
                 call.respondText("ok")
             }
 
+            // ----- Measurement Book (MB) Register endpoints -----
+            get("/api/mb") {
+                if (!call.authed()) { call.respondText("", status = HttpStatusCode.Unauthorized); return@get }
+                call.response.header(HttpHeaders.CacheControl, "no-store")
+                call.respondText(MbStore.toApiJson(), ContentType.Application.Json.withCharset(Charsets.UTF_8))
+            }
+
+            get("/api/mb/file/{name}") {
+                if (!call.authed()) { call.respondText("", status = HttpStatusCode.Unauthorized); return@get }
+                val name = call.parameters["name"] ?: ""
+                val file = MbStore.mediaFile(ctx, name)
+                if (file == null) { call.respondText("not found", status = HttpStatusCode.NotFound); return@get }
+                call.response.header(HttpHeaders.CacheControl, "private, max-age=3600")
+                call.respondFile(file)
+            }
+
+            get("/api/mb/csv") {
+                if (!call.authed()) { call.respondText("", status = HttpStatusCode.Unauthorized); return@get }
+                val en = call.request.queryParameters["lang"] == "en"
+                val mbFilter = call.request.queryParameters["mb"]?.trim()?.takeIf { it.isNotEmpty() }
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                val prefix = if (mbFilter != null) "MB_${Storage.safeName(mbFilter)}_" else "MB_Register_"
+                call.response.header(HttpHeaders.ContentDisposition, attachment("$prefix$stamp.csv"))
+                call.respondBytes(MbStore.buildCsv(en, mbFilter), ContentType.Text.CSV.withCharset(Charsets.UTF_8))
+            }
+
+            get("/api/mb/report") {
+                if (!call.authed()) { call.respondText("", status = HttpStatusCode.Unauthorized); return@get }
+                val en = call.request.queryParameters["lang"] == "en"
+                val mbFilter = call.request.queryParameters["mb"]?.trim()?.takeIf { it.isNotEmpty() }
+                call.response.header(HttpHeaders.CacheControl, "no-store")
+                call.respondText(MbStore.buildPrintableReportHtml(en, mbFilter), ContentType.Text.Html.withCharset(Charsets.UTF_8))
+            }
+
             put("/api/upload") {
                 if (!call.authed()) { call.respondText("", status = HttpStatusCode.Unauthorized); return@put }
                 val name = Storage.safeName(call.request.queryParameters["name"] ?: "file")
@@ -214,8 +250,10 @@ class TransferServer(private val ctx: Context) {
             range?.let { it.last - it.first + 1 } ?: f.size.takeIf { it > 0 }
 
         override suspend fun writeTo(channel: ByteWriteChannel) {
-            val input = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(f.uri) }
-                ?: throw IOException("cannot open ${f.name}")
+            val input = withContext(Dispatchers.IO) {
+                f.stagedFile?.takeIf { it.exists() }?.inputStream()
+                    ?: ctx.contentResolver.openInputStream(f.uri)
+            } ?: throw IOException("cannot open ${f.name}")
             Store.activeTransfers.incrementAndGet()
             try {
                 val buf = ByteArray(256 * 1024)
@@ -261,8 +299,12 @@ class TransferServer(private val ctx: Context) {
             Store.activeTransfers.incrementAndGet()
             try {
                 for ((i, f) in files.withIndex()) {
-                    val input = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.openInputStream(f.uri) }.getOrNull() }
-                        ?: continue
+                    val input = withContext(Dispatchers.IO) {
+                        runCatching {
+                            f.stagedFile?.takeIf { it.exists() }?.inputStream()
+                                ?: ctx.contentResolver.openInputStream(f.uri)
+                        }.getOrNull()
+                    } ?: continue
                     zip.putNextEntry(ZipEntry(uniqueName(f.name, used)))
                     input.use {
                         while (true) {

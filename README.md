@@ -16,7 +16,9 @@ PC ↔ मोबाइल फ़ाइल ट्रांसफ़र, बिन
 
 ## खूबियाँ
 - दोनों तरफ़ फ़ाइलें, कई एक साथ, progress और speed के साथ; सब फ़ाइलें एक ZIP में
+- WhatsApp, Telegram, Scanner, Gallery आदि से सीधे Share → **FileSetu** (Direct Share सहित)
 - Text / link दोनों तरफ़ (नंबर, link, छोटा नोट)
+- **माप-पुस्तिका (MB) लेन-देन रजिस्टर:** कार्यालय से प्राप्त सभी MBs की एक साथ एंट्री, *मैंने दी / वापस मिली* ट्रैकिंग, हर MB का पूरा इतिहास, लेने/देने वाले व्यक्ति का 4-अंकों का PIN + डिजिटल हस्ताक्षर + वैकल्पिक फ़ोटो, WhatsApp/SMS रसीद शेयर, Add/Edit/Delete पर फ़ोन PIN सुरक्षा, और PC से Excel (CSV) व प्रिंट/PDF रिपोर्ट
 - PIN से सुरक्षा; 15 मिनट कुछ न होने पर server अपने-आप बंद
 - टूटा download फिर से शुरू (download managers के साथ भी)
 - हिंदी / English, आई फ़ाइलों की history, notification
@@ -45,7 +47,9 @@ only needs a browser (Chrome / Edge). Works over the phone's hotspot, the same W
 
 ### Features
 - Files both ways, many at once, with progress and speed; everything as one ZIP
+- Share directly to **FileSetu** from WhatsApp, Telegram, Scanners, Gallery, and File Managers (with Direct Share target)
 - Text / links both ways (numbers, links, short notes)
+- **Measurement Book (MB) Handover Register:** bulk/single entry of office-issued MBs, *Given by Me / Returned to Me* tracking, full per-MB handover timeline, recipient 4-digit PIN + digital signature + optional photo proof, shareable receipts, Phone PIN lock on all Add/Edit/Delete actions, and PC Excel (CSV) + Print/PDF reports
 - PIN protection; the server stops itself after 15 idle minutes
 - Resumable downloads (works with download managers)
 - Hindi / English, history of received files, notifications
