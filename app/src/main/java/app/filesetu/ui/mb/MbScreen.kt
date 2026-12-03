@@ -58,6 +58,7 @@ fun MbScreen(mbState: MbState) {
     var entryPrefillActionWire by rememberSaveable { mutableStateOf(MbAction.ISSUE.wire) }
 
     var savedReceipt by remember { mutableStateOf<MbRecord?>(null) }
+    var savedReceiptId by rememberSaveable { mutableStateOf<String?>(null) }
     var detailRecord by remember { mutableStateOf<MbRecord?>(null) }
     var timelineMb by rememberSaveable { mutableStateOf<String?>(null) }
     var editingRecord by remember { mutableStateOf<MbRecord?>(null) }
@@ -348,12 +349,22 @@ fun MbScreen(mbState: MbState) {
             onSaved = { rec ->
                 showEntryDialog = false
                 savedReceipt = rec
+                savedReceiptId = rec.id
             },
         )
     }
 
-    savedReceipt?.let { rec ->
-        MbReceiptDialog(record = rec, onDismiss = { savedReceipt = null })
+    val activeReceipt = savedReceipt ?: savedReceiptId?.let { id ->
+        mbState.records.firstOrNull { it.id == id }
+    }
+    activeReceipt?.let { rec ->
+        MbReceiptDialog(
+            record = rec,
+            onDismiss = {
+                savedReceipt = null
+                savedReceiptId = null
+            },
+        )
     }
 
     detailRecord?.let { rec ->

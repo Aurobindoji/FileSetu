@@ -28,4 +28,19 @@ object MbCrypto {
         val hex = digest.take(3).joinToString("") { "%02X".format(it) }
         return "MB-$hex"
     }
+
+    /**
+     * Converts any ASCII or Unicode decimal digits (e.g. Devanagari ०-९) to ASCII '0'-'9',
+     * returning null if any non-digit character is present or length exceeds 4.
+     */
+    fun filterPinInput(raw: String): String? {
+        if (raw.length > 4) return null
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            val d = Character.getNumericValue(ch)
+            if (!ch.isDigit() || d !in 0..9) return null
+            sb.append(('0'.code + d).toChar())
+        }
+        return sb.toString()
+    }
 }

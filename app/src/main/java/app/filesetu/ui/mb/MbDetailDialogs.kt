@@ -68,12 +68,50 @@ fun MbReceiptDialog(
     val ctx = LocalContext.current
     val lang = LocalLang.current
     val receiptText = remember(record, lang) { MbExporter.buildWhatsAppReceipt(record, lang) }
+    val isIssue = record.action == MbAction.ISSUE
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(tr("✓ प्रविष्टि सेव हो गई!", "✓ Entry Saved!")) },
+        title = {
+            Text(
+                text = if (record.pinVerified) {
+                    tr("✅ सफल! PIN सत्यापित व सेव", "✅ Success! PIN Verified & Saved")
+                } else {
+                    tr("✅ सफल! प्रविष्टि सेव हो गई", "✅ Success! Entry Saved")
+                },
+                color = fs.success,
+                fontWeight = FontWeight.Bold,
+            )
+        },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = fs.successBg,
+                    border = BorderStroke(1.dp, fs.success),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (isIssue) {
+                            tr(
+                                "MB ${record.mbNumber} → ${record.personName} को सफलतापूर्वक दी गई।",
+                                "MB ${record.mbNumber} successfully given to ${record.personName}.",
+                            )
+                        } else {
+                            tr(
+                                "MB ${record.mbNumber} ← ${record.personName} से सफलतापूर्वक वापस मिली।",
+                                "MB ${record.mbNumber} successfully returned by ${record.personName}.",
+                            )
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = fs.success,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
                 Text(
                     text = receiptText,
                     style = MaterialTheme.typography.bodySmall,
@@ -82,16 +120,22 @@ fun MbReceiptDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
-                shareWhatsAppReceipt(ctx, record, lang)
-                onDismiss()
-            }) {
-                Text(tr("📤 रसीद शेयर करें (WhatsApp/SMS)", "📤 Share Receipt"))
+            Button(
+                onClick = {
+                    shareWhatsAppReceipt(ctx, record, lang)
+                    onDismiss()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = fs.success,
+                    contentColor = androidx.compose.ui.graphics.Color.White,
+                ),
+            ) {
+                Text(tr("📤 रसीद शेयर करें", "📤 Share Receipt"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(tr("बंद करें", "Close"))
+                Text(tr("ठीक है", "OK"))
             }
         },
     )

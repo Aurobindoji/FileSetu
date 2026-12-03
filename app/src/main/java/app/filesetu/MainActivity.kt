@@ -57,6 +57,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.filesetu.core.AppContainer
+import app.filesetu.core.UpdateStatus
 import app.filesetu.core.tr
 import app.filesetu.core.trFor
 import app.filesetu.theme.AnimatedAppBackground
@@ -65,6 +66,7 @@ import app.filesetu.theme.LocalFsColors
 import app.filesetu.theme.MorphePillButton
 import app.filesetu.theme.resolveIsDark
 import app.filesetu.ui.mb.MbScreen
+import app.filesetu.ui.settings.AppUpdateDialog
 import app.filesetu.ui.settings.SettingsOverlay
 import app.filesetu.ui.transfer.PendingApprovalsBanner
 import app.filesetu.ui.transfer.TransferScreen
@@ -96,6 +98,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppContainer.init(this)
+        AppContainer.updater.checkOnStartupOnce()
         publishShareShortcut()
         handleIncomingIntent(intent)
 
@@ -104,6 +107,7 @@ class MainActivity : ComponentActivity() {
             val transferState by AppContainer.transfer.state.collectAsState()
             val mbState by AppContainer.mb.state.collectAsState()
             val endpoints by AppContainer.network.endpoints.collectAsState()
+            val updateStatus by AppContainer.updater.status.collectAsState()
 
             val isDark = resolveIsDark(settings.themeMode)
             LaunchedEffect(isDark) {
@@ -123,6 +127,7 @@ class MainActivity : ComponentActivity() {
             }
 
             var showSettings by rememberSaveable { mutableStateOf(false) }
+            var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
             var isBatteryOptimized by remember { mutableStateOf(checkBatteryOptimized()) }
 
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -153,7 +158,11 @@ class MainActivity : ComponentActivity() {
                                 .padding(horizontal = 16.dp),
                         ) {
                             Spacer(Modifier.height(8.dp))
-                            TopAppHeader(onOpenSettings = { showSettings = true })
+                            TopAppHeader(
+                                updateStatus = updateStatus,
+                                onOpenUpdate = { showUpdateDialog = true },
+                                onOpenSettings = { showSettings = true },
+                            )
                             Spacer(Modifier.height(10.dp))
 
                             // Morphe Tab Switcher
@@ -217,9 +226,18 @@ class MainActivity : ComponentActivity() {
                     ) {
                         SettingsOverlay(
                             settings = settings,
+                            updateStatus = updateStatus,
                             isBatteryOptimized = isBatteryOptimized,
                             onOpenBatterySettings = { openBatteryOptimizationSettings() },
+                            onOpenUpdateDialog = { showUpdateDialog = true },
                             onClose = { showSettings = false },
+                        )
+                    }
+
+                    if (showUpdateDialog) {
+                        AppUpdateDialog(
+                            status = updateStatus,
+                            onDismiss = { showUpdateDialog = false },
                         )
                     }
                 }
@@ -350,14 +368,24 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun TopAppHeader(onOpenSettings: () -> Unit) {
+private fun TopAppHeader(
+    updateStatus: UpdateStatus,
+    onOpenUpdate: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
     val fs = LocalFsColors.current
+    val updateBadgeVersion = when (updateStatus) {
+        is UpdateStatus.Available -> updateStatus.release.versionName
+        is UpdateStatus.Downloading -> updateStatus.release.versionName
+        is UpdateStatus.ReadyToInstall -> updateStatus.release.versionName
+        else -> null
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -381,17 +409,37 @@ private fun TopAppHeader(onOpenSettings: () -> Unit) {
                 color = fs.textMuted,
             )
         }
-        OutlinedButton(
-            onClick = onOpenSettings,
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, fs.cardBorder),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(
-                text = "⚙ ${tr("सेटिंग्स", "Settings")}",
-                style = MaterialTheme.typography.labelLarge,
-                color = fs.accent,
-            )
+            if (updateBadgeVersion != null) {
+                OutlinedButton(
+                    onClick = onOpenUpdate,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.2.dp, fs.success),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = "⬇ v$updateBadgeVersion",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = fs.success,
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = onOpenSettings,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, fs.cardBorder),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = "⚙ ${tr("सेटिंग्स", "Settings")}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = fs.accent,
+                )
+            }
         }
     }
 }

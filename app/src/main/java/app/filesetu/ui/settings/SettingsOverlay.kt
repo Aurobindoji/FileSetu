@@ -49,6 +49,7 @@ import app.filesetu.core.AppLang
 import app.filesetu.core.AppSettings
 import app.filesetu.core.BgStyle
 import app.filesetu.core.ThemeMode
+import app.filesetu.core.UpdateStatus
 import app.filesetu.core.tr
 import app.filesetu.theme.BgStyleIcon
 import app.filesetu.theme.LocalFsColors
@@ -59,8 +60,10 @@ import app.filesetu.theme.MorpheSwitchCard
 @Composable
 fun SettingsOverlay(
     settings: AppSettings,
+    updateStatus: UpdateStatus,
     isBatteryOptimized: Boolean,
     onOpenBatterySettings: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onClose: () -> Unit,
 ) {
     var showBgPicker by rememberSaveable { mutableStateOf(false) }
@@ -89,9 +92,11 @@ fun SettingsOverlay(
             } else {
                 MainSettingsPage(
                     settings = settings,
+                    updateStatus = updateStatus,
                     isBatteryOptimized = isBatteryOptimized,
                     onOpenBgPicker = { showBgPicker = true },
                     onOpenBatterySettings = onOpenBatterySettings,
+                    onOpenUpdateDialog = onOpenUpdateDialog,
                     onClose = onClose,
                 )
             }
@@ -102,9 +107,11 @@ fun SettingsOverlay(
 @Composable
 private fun MainSettingsPage(
     settings: AppSettings,
+    updateStatus: UpdateStatus,
     isBatteryOptimized: Boolean,
     onOpenBgPicker: () -> Unit,
     onOpenBatterySettings: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onClose: () -> Unit,
 ) {
     val fs = LocalFsColors.current
@@ -308,6 +315,89 @@ private fun MainSettingsPage(
                         tr("बैटरी चेतावनी फिर से दिखाएँ", "Show battery warning again"),
                         color = fs.accent,
                         style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+
+        // Inbuilt App Update Card (GitHub Releases)
+        val hasUpdate = updateStatus is UpdateStatus.Available ||
+            updateStatus is UpdateStatus.Downloading ||
+            updateStatus is UpdateStatus.ReadyToInstall
+        MorpheCard(
+            containerColor = if (hasUpdate) fs.successBg else fs.cardBg,
+            borderColor = if (hasUpdate) fs.success else fs.cardBorder,
+            padding = PaddingValues(14.dp),
+            onClick = {
+                if (updateStatus is UpdateStatus.Idle || updateStatus is UpdateStatus.UpToDate || updateStatus is UpdateStatus.Error) {
+                    AppContainer.updater.checkForUpdate(silent = false)
+                }
+                onOpenUpdateDialog()
+            },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr("🔄 ऐप अपडेट (इनबिल्ट)", "🔄 App Update (In-App)"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = fs.textPrimary,
+                    )
+                    val subText = when (updateStatus) {
+                        is UpdateStatus.Checking -> tr("नए वर्ज़न की जाँच हो रही है...", "Checking for updates...")
+                        is UpdateStatus.UpToDate -> tr(
+                            "✓ नवीनतम वर्ज़न v${updateStatus.currentVersion} इंस्टॉल है",
+                            "✓ Latest version v${updateStatus.currentVersion} installed",
+                        )
+                        is UpdateStatus.Available -> tr(
+                            "⬇ नया वर्ज़न v${updateStatus.release.versionName} उपलब्ध है!",
+                            "⬇ New version v${updateStatus.release.versionName} available!",
+                        )
+                        is UpdateStatus.Downloading -> tr(
+                            "⬇ v${updateStatus.release.versionName} डाउनलोड हो रहा है...",
+                            "⬇ Downloading v${updateStatus.release.versionName}...",
+                        )
+                        is UpdateStatus.ReadyToInstall -> tr(
+                            "📦 v${updateStatus.release.versionName} इंस्टॉल करने के लिए तैयार",
+                            "📦 v${updateStatus.release.versionName} ready to install",
+                        )
+                        is UpdateStatus.Error -> tr(updateStatus.messageHi, updateStatus.messageEn)
+                        UpdateStatus.Idle -> tr(
+                            "वर्तमान वर्ज़न v${BuildConfig.VERSION_NAME} · GitHub से नया अपडेट जाँचें",
+                            "Current v${BuildConfig.VERSION_NAME} · Check GitHub for new releases",
+                        )
+                    }
+                    Text(
+                        text = subText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when (updateStatus) {
+                            is UpdateStatus.Available, is UpdateStatus.ReadyToInstall, is UpdateStatus.UpToDate -> fs.success
+                            is UpdateStatus.Error -> fs.danger
+                            else -> fs.textMuted
+                        },
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        if (updateStatus is UpdateStatus.Idle || updateStatus is UpdateStatus.UpToDate || updateStatus is UpdateStatus.Error) {
+                            AppContainer.updater.checkForUpdate(silent = false)
+                        }
+                        onOpenUpdateDialog()
+                    },
+                ) {
+                    Text(
+                        text = when (updateStatus) {
+                            is UpdateStatus.Available -> tr("अपडेट करें", "Update")
+                            is UpdateStatus.ReadyToInstall -> tr("इंस्टॉल", "Install")
+                            is UpdateStatus.Downloading -> tr("देखें", "View")
+                            else -> tr("जाँचें", "Check")
+                        },
+                        color = if (hasUpdate) fs.success else fs.accent,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }

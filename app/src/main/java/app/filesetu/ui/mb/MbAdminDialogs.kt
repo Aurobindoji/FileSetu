@@ -47,10 +47,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.filesetu.core.AppContainer
 import app.filesetu.core.LocalLang
+import app.filesetu.core.rememberDeviceAuthGuard
 import app.filesetu.core.tr
 import app.filesetu.core.trFor
 import app.filesetu.mb.MbAction
 import app.filesetu.mb.MbBook
+import app.filesetu.mb.MbCrypto
 import app.filesetu.mb.MbExporter
 import app.filesetu.mb.MbRecord
 import app.filesetu.mb.MbState
@@ -375,6 +377,7 @@ fun ManagePersonsDialog(
     val lang = LocalLang.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val deviceAuth = rememberDeviceAuthGuard()
 
     var newName by remember { mutableStateOf("") }
     var newDesig by remember { mutableStateOf("") }
@@ -449,7 +452,7 @@ fun ManagePersonsDialog(
                     Spacer(Modifier.height(6.dp))
                     OutlinedTextField(
                         value = newPin,
-                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) newPin = it },
+                        onValueChange = { raw -> MbCrypto.filterPinInput(raw)?.let { newPin = it } },
                         label = { Text(tr("4-अंकीय PIN (वैकल्पिक)", "4-Digit PIN (optional)")) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
@@ -460,6 +463,14 @@ fun ManagePersonsDialog(
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = {
+                            if (newPin.isNotEmpty() && newPin.length != 4) {
+                                Toast.makeText(
+                                    ctx,
+                                    trFor(lang, "PIN पूरा 4 अंकों का होना चाहिए (या खाली छोड़ें)", "PIN must be 4 digits (or leave empty)"),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                return@Button
+                            }
                             scope.launch {
                                 val ok = AppContainer.mb.upsertPerson(
                                     name = newName,
@@ -536,7 +547,12 @@ fun ManagePersonsDialog(
                     OutlinedTextField(ePhone, { ePhone = it }, label = { Text(tr("फ़ोन", "Phone")) }, singleLine = true)
                     OutlinedTextField(
                         value = eNewPin,
-                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) { eNewPin = it; clearPin = false } },
+                        onValueChange = { raw ->
+                            MbCrypto.filterPinInput(raw)?.let {
+                                eNewPin = it
+                                clearPin = false
+                            }
+                        },
                         label = { Text(tr("नया 4-अंकीय PIN (बदलने के लिए)", "New 4-Digit PIN (optional)")) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
@@ -545,27 +561,62 @@ fun ManagePersonsDialog(
                     if (p.hasPin) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = clearPin, onCheckedChange = { clearPin = it; if (it) eNewPin = "" })
-                            Text(tr("पुराना PIN हटाएँ (रीसेट)", "Clear existing PIN"))
+                            Text(tr("🔒 पुराना PIN हटाएँ / रीसेट (फ़ोन PIN आवश्यक)", "🔒 Reset / clear PIN (phone PIN required)"))
                         }
                     }
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    scope.launch {
-                        val ok = AppContainer.mb.updatePerson(
-                            oldName = p.name,
-                            newName = eName,
-                            designation = eDesig,
-                            phone = ePhone,
-                            newPin = eNewPin.takeIf { it.length == 4 },
-                            clearPin = clearPin,
-                        )
-                        if (!ok) {
-                            Toast.makeText(ctx, trFor(lang, "यह नाम पहले से मौजूद है!", "That person name already exists!"), Toast.LENGTH_SHORT).show()
-                        } else {
-                            editingPerson = null
+                    if (eNewPin.isNotEmpty() && eNewPin.length != 4) {
+                        Toast.makeText(
+                            ctx,
+                            trFor(lang, "नया PIN पूरा 4 अंकों का होना चाहिए", "New PIN must be 4 digits"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        return@Button
+                    }
+                    val doSave: () -> Unit = {
+                        scope.launch {
+                            val ok = AppContainer.mb.updatePerson(
+                                oldName = p.name,
+                                newName = eName,
+                                designation = eDesig,
+                                phone = ePhone,
+                                newPin = eNewPin.takeIf { it.length == 4 },
+                                clearPin = clearPin,
+                            )
+                            if (!ok) {
+                                Toast.makeText(ctx, trFor(lang, "यह नाम पहले से मौजूद है!", "That person name already exists!"), Toast.LENGTH_SHORT).show()
+                            } else {
+                                if (clearPin || eNewPin.length == 4) {
+                                    Toast.makeText(
+                                        ctx,
+                                        trFor(
+                                            lang,
+                                            if (clearPin) "✓ PIN रीसेट हो गया" else "✓ PIN अपडेट हो गया",
+                                            if (clearPin) "✓ PIN reset" else "✓ PIN updated",
+                                        ),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                                editingPerson = null
+                            }
                         }
+                    }
+                    val isChangingOrResettingPin = clearPin || (p.hasPin && eNewPin.length == 4)
+                    if (isChangingOrResettingPin) {
+                        deviceAuth(
+                            trFor(lang, "PIN रीसेट / बदलने की अनुमति", "Authorize PIN Reset / Change"),
+                            trFor(
+                                lang,
+                                "${p.name} का PIN रीसेट करने के लिए अपने फ़ोन का PIN दर्ज करें",
+                                "Enter your phone PIN to reset or change ${p.name}'s PIN",
+                            ),
+                            doSave,
+                        )
+                    } else {
+                        doSave()
                     }
                 }) { Text(tr("सेव करें", "Save")) }
             },

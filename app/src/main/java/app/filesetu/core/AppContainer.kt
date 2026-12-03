@@ -30,6 +30,8 @@ object AppContainer {
         private set
     lateinit var sound: SoundAlerts
         private set
+    lateinit var updater: AppUpdater
+        private set
 
     fun init(context: Context) {
         if (initialized) return
@@ -42,6 +44,7 @@ object AppContainer {
             mb = MbRepository(appContext, appScope)
             network = NetworkMonitor(appContext)
             sound = SoundAlerts(appScope)
+            updater = AppUpdater(appContext, appScope)
             initialized = true
         }
     }

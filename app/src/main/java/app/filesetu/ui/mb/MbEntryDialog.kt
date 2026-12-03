@@ -1,6 +1,5 @@
 package app.filesetu.ui.mb
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,8 +37,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,6 +68,13 @@ import app.filesetu.transfer.FileStorage
 import kotlinx.coroutines.launch
 import java.io.File
 
+private sealed interface EntryPopup {
+    data class WrongPin(val personName: String) : EntryPopup
+    data object MissingSignature : EntryPopup
+    data class Warning(val title: String, val message: String) : EntryPopup
+    data class PinResetDone(val personName: String) : EntryPopup
+}
+
 @Composable
 fun MbEntryDialog(
     mbState: MbState,
@@ -78,7 +87,9 @@ fun MbEntryDialog(
     val lang = LocalLang.current
     val ctx = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
     val deviceAuth = rememberDeviceAuthGuard()
 
     // Use rememberSaveable so launching the external Camera app NEVER loses form inputs or photo!
@@ -119,6 +130,7 @@ fun MbEntryDialog(
     var capturedPhotoPath by rememberSaveable { mutableStateOf("") }
 
     var errorText by remember { mutableStateOf("") }
+    var activePopup by remember { mutableStateOf<EntryPopup?>(null) }
     var saving by remember { mutableStateOf(false) }
     var showDupConfirm by remember { mutableStateOf(false) }
 
@@ -188,15 +200,51 @@ fun MbEntryDialog(
     val phoneSuggestions = remember(mbState) { mbState.allPhones().map { SuggestionItem(it) } }
     val remarkSuggestions = remember(mbState) { mbState.allRemarks().map { SuggestionItem(it) } }
 
-    fun validateAndSave(forceDuplicate: Boolean) {
+    fun triggerPinReset(targetPersonName: String) {
+        deviceAuth(
+            trFor(lang, "PIN रीसेट अनुमति", "Authorize PIN Reset"),
+            trFor(
+                lang,
+                "$targetPersonName का PIN रीसेट करने के लिए अपने फ़ोन का PIN दर्ज करें",
+                "Enter your phone PIN to reset $targetPersonName's PIN",
+            ),
+        ) {
+            scope.launch {
+                AppContainer.mb.resetPersonPin(targetPersonName)
+                pin1 = ""
+                pin2 = ""
+                errorText = ""
+                activePopup = EntryPopup.PinResetDone(targetPersonName)
+            }
+        }
+    }
+
+    fun showWarning(titleHi: String, titleEn: String, msgHi: String, msgEn: String) {
+        val msg = trFor(lang, msgHi, msgEn)
+        errorText = msg
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        activePopup = EntryPopup.Warning(
+            title = trFor(lang, titleHi, titleEn),
+            message = msg,
+        )
+    }
+
+    fun validateAndSave(forceDuplicate: Boolean, overrideSkipSignature: Boolean = false) {
+        focusManager.clearFocus()
         val cleanMb = mbNumber.trim()
         val cleanPerson = personName.trim()
         if (cleanMb.isEmpty()) {
-            errorText = trFor(lang, "कृपया MB संख्या लिखें।", "Please enter MB number.")
+            showWarning(
+                "⚠ MB संख्या आवश्यक", "⚠ MB Number Required",
+                "कृपया MB संख्या लिखें।", "Please enter MB number.",
+            )
             return
         }
         if (cleanPerson.isEmpty()) {
-            errorText = trFor(lang, "कृपया व्यक्ति का नाम लिखें।", "Please enter person name.")
+            showWarning(
+                "⚠ व्यक्ति का नाम आवश्यक", "⚠ Person Name Required",
+                "कृपया व्यक्ति का नाम लिखें।", "Please enter person name.",
+            )
             return
         }
 
@@ -207,21 +255,41 @@ fun MbEntryDialog(
             val prof = existingPerson
             if (prof != null && prof.hasPin) {
                 if (pin1.length != 4) {
-                    errorText = trFor(lang, "व्यक्ति का 4-अंकीय PIN दर्ज करें।", "Enter person's 4-digit PIN.")
+                    showWarning(
+                        "⚠ 4-अंकीय PIN आवश्यक", "⚠ 4-Digit PIN Required",
+                        "${prof.name} का 4-अंकीय PIN दर्ज करें।",
+                        "Enter ${prof.name}'s 4-digit PIN.",
+                    )
                     return
                 }
                 if (!MbCrypto.verifyPin(prof, pin1)) {
-                    errorText = trFor(lang, "❌ गलत PIN! कृपया सही 4-अंकीय PIN दर्ज करें।", "❌ Incorrect PIN! Please try again.")
+                    val msg = trFor(
+                        lang,
+                        "❌ गलत PIN! ${prof.name} का सही 4-अंकीय PIN दर्ज करें।",
+                        "❌ Incorrect PIN! Please enter ${prof.name}'s correct 4-digit PIN.",
+                    )
+                    errorText = msg
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    AppContainer.sound.playDuplicateWarning(debounceMs = 0L)
+                    activePopup = EntryPopup.WrongPin(prof.name)
                     return
                 }
                 pinVerified = true
             } else {
-                if (pin1.length != 4 || !pin1.all { it.isDigit() }) {
-                    errorText = trFor(lang, "पहली बार 4-अंकीय PIN सेट करें।", "Set a 4-digit PIN (digits only).")
+                if (pin1.length != 4 || !pin1.all { it in '0'..'9' }) {
+                    showWarning(
+                        "⚠ 4-अंकीय PIN सेट करें", "⚠ Set 4-Digit PIN",
+                        "पहली बार $cleanPerson के लिए 4-अंकीय PIN सेट करें।",
+                        "Set a 4-digit PIN (digits only) for $cleanPerson.",
+                    )
                     return
                 }
                 if (pin1 != pin2) {
-                    errorText = trFor(lang, "दोनों PIN मेल नहीं खा रहे।", "PINs do not match.")
+                    showWarning(
+                        "❌ PIN मेल नहीं खा रहे", "❌ PINs Do Not Match",
+                        "दोनों बॉक्स में दर्ज किया गया 4-अंकीय PIN एक जैसा नहीं है। कृपया दोबारा जाँचें।",
+                        "The two 4-digit PIN entries do not match. Please re-enter them.",
+                    )
                     return
                 }
                 pinVerified = true
@@ -229,9 +297,16 @@ fun MbEntryDialog(
             }
         }
 
-        val sigBitmap = if (skipSignature) null else signaturePadRef?.exportBitmap()
-        if (!skipSignature && sigBitmap == null) {
-            errorText = trFor(lang, "कृपया हस्ताक्षर करें या 'बिना हस्ताक्षर' चुनें।", "Please sign or check 'Save without signature'.")
+        val effectiveSkipSig = skipSignature || overrideSkipSignature
+        val sigBitmap = if (effectiveSkipSig) null else signaturePadRef?.exportBitmap()
+        if (!effectiveSkipSig && sigBitmap == null) {
+            errorText = trFor(
+                lang,
+                "कृपया हस्ताक्षर करें या 'बिना हस्ताक्षर के सेव करें' चुनें।",
+                "Please sign or choose 'Save without signature'.",
+            )
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            activePopup = EntryPopup.MissingSignature
             return
         }
 
@@ -244,23 +319,32 @@ fun MbEntryDialog(
         saving = true
         val photoFile = capturedPhotoPath.takeIf { it.isNotEmpty() }?.let { File(it) }
         scope.launch {
-            val saved = AppContainer.mb.addRecord(
-                MbEntryInput(
-                    mbNumber = cleanMb,
-                    workName = workName,
-                    action = action,
-                    personName = cleanPerson,
-                    designation = designation,
-                    phone = phone,
-                    remarks = remarks,
-                    pinVerified = pinVerified,
-                    newPinToSet = newPinToSet,
-                    signatureBitmap = sigBitmap,
-                    tempPhotoFile = photoFile,
+            try {
+                val saved = AppContainer.mb.addRecord(
+                    MbEntryInput(
+                        mbNumber = cleanMb,
+                        workName = workName,
+                        action = action,
+                        personName = cleanPerson,
+                        designation = designation,
+                        phone = phone,
+                        remarks = remarks,
+                        pinVerified = pinVerified,
+                        newPinToSet = newPinToSet,
+                        signatureBitmap = sigBitmap,
+                        tempPhotoFile = photoFile,
+                    )
                 )
-            )
-            saving = false
-            onSaved(saved)
+                onSaved(saved)
+            } catch (e: Throwable) {
+                showWarning(
+                    "❌ सेव करने में त्रुटि", "❌ Save Failed",
+                    "प्रविष्टि सेव नहीं हो सकी: ${e.message ?: "अज्ञात त्रुटि"}",
+                    "Could not save entry: ${e.message ?: "Unknown error"}",
+                )
+            } finally {
+                saving = false
+            }
         }
     }
 
@@ -276,6 +360,7 @@ fun MbEntryDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = 12.dp, vertical = 18.dp),
             shape = RoundedCornerShape(24.dp),
             color = fs.dialogBg,
@@ -310,7 +395,7 @@ fun MbEntryDialog(
                 Column(
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scrollState)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -322,10 +407,13 @@ fun MbEntryDialog(
                         MorphePillButton(
                             text = tr("मैंने दी (Given)", "Given by Me"),
                             selected = action == MbAction.ISSUE,
-                            onClick = { actionWire = MbAction.ISSUE.wire },
+                            onClick = {
+                                actionWire = MbAction.ISSUE.wire
+                                errorText = ""
+                            },
                             selectedBg = fs.orange,
                             selectedBorder = fs.orange,
-                            selectedText = androidx.compose.ui.graphics.Color.White,
+                            selectedText = Color.White,
                             modifier = Modifier.weight(1f),
                         )
                         MorphePillButton(
@@ -333,6 +421,7 @@ fun MbEntryDialog(
                             selected = action == MbAction.RETURN,
                             onClick = {
                                 actionWire = MbAction.RETURN.wire
+                                errorText = ""
                                 val latest = mbState.latestRecordForMb(mbNumber)
                                 if (latest != null && latest.action == MbAction.ISSUE && personName.isBlank()) {
                                     personName = latest.personName
@@ -343,7 +432,7 @@ fun MbEntryDialog(
                             },
                             selectedBg = fs.success,
                             selectedBorder = fs.success,
-                            selectedText = androidx.compose.ui.graphics.Color.White,
+                            selectedText = Color.White,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -351,11 +440,12 @@ fun MbEntryDialog(
                     // MB Number Autocomplete
                     AutocompleteField(
                         value = mbNumber,
-                        onValueChange = { mbNumber = it },
+                        onValueChange = { mbNumber = it; errorText = "" },
                         label = tr("MB संख्या *", "MB Number *"),
                         suggestions = mbSuggestions,
                         onSelect = { item ->
                             mbNumber = item.value
+                            errorText = ""
                             val book = mbState.findBook(item.value)
                             val latest = mbState.latestRecordForMb(item.value)
                             if (book != null && book.workName.isNotBlank()) {
@@ -383,7 +473,7 @@ fun MbEntryDialog(
                     // Person Name
                     AutocompleteField(
                         value = personName,
-                        onValueChange = { personName = it },
+                        onValueChange = { personName = it; errorText = "" },
                         label = if (action == MbAction.ISSUE) {
                             tr("किसे दी (व्यक्ति का नाम) *", "Given To (Person Name) *")
                         } else {
@@ -392,6 +482,7 @@ fun MbEntryDialog(
                         suggestions = personSuggestions,
                         onSelect = { item ->
                             personName = item.value
+                            errorText = ""
                             mbState.findPerson(item.value)?.let { p ->
                                 if (p.designation.isNotBlank()) designation = p.designation
                                 if (p.phone.isNotBlank()) phone = p.phone
@@ -461,30 +552,22 @@ fun MbEntryDialog(
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = fs.accent,
+                                modifier = Modifier.weight(1f),
                             )
                             if (hasExistingPin) {
                                 TextButton(
                                     onClick = {
                                         val pName = existingPerson?.name ?: return@TextButton
-                                        deviceAuth(
-                                            trFor(lang, "PIN रीसेट करने की पुष्टि", "Confirm PIN Reset"),
-                                            trFor(lang, "फ़ोन लॉक से पुष्टि करें", "Verify with phone screen lock"),
-                                        ) {
-                                            scope.launch {
-                                                AppContainer.mb.resetPersonPin(pName)
-                                                pin1 = ""
-                                                pin2 = ""
-                                                Toast.makeText(
-                                                    ctx,
-                                                    trFor(lang, "PIN रीसेट हो गया — अब नया PIN सेट करें", "PIN reset — set new PIN now"),
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            }
-                                        }
+                                        triggerPinReset(pName)
                                     },
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                                 ) {
-                                    Text(tr("रीसेट", "Reset"), color = fs.warning, style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        tr("🔒 रीसेट", "🔒 Reset"),
+                                        color = fs.warning,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
                                 }
                             }
                         }
@@ -508,7 +591,12 @@ fun MbEntryDialog(
                             ) {
                                 OutlinedTextField(
                                     value = pin1,
-                                    onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin1 = it },
+                                    onValueChange = { raw ->
+                                        MbCrypto.filterPinInput(raw)?.let {
+                                            pin1 = it
+                                            errorText = ""
+                                        }
+                                    },
                                     label = { Text(tr("4-अंकीय PIN", "4-Digit PIN")) },
                                     singleLine = true,
                                     visualTransformation = PasswordVisualTransformation(),
@@ -519,7 +607,12 @@ fun MbEntryDialog(
                                 if (!hasExistingPin) {
                                     OutlinedTextField(
                                         value = pin2,
-                                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin2 = it },
+                                        onValueChange = { raw ->
+                                            MbCrypto.filterPinInput(raw)?.let {
+                                                pin2 = it
+                                                errorText = ""
+                                            }
+                                        },
                                         label = { Text(tr("दोबारा लिखें", "Confirm PIN")) },
                                         singleLine = true,
                                         visualTransformation = PasswordVisualTransformation(),
@@ -535,7 +628,13 @@ fun MbEntryDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(top = 4.dp),
                         ) {
-                            Checkbox(checked = skipPin, onCheckedChange = { skipPin = it })
+                            Checkbox(
+                                checked = skipPin,
+                                onCheckedChange = {
+                                    skipPin = it
+                                    errorText = ""
+                                },
+                            )
                             Text(
                                 text = tr("बिना PIN के सेव करें (आपात स्थिति)", "Save without PIN (emergency)"),
                                 style = MaterialTheme.typography.bodySmall,
@@ -570,7 +669,10 @@ fun MbEntryDialog(
                             AndroidView(
                                 factory = { c ->
                                     SignaturePadView(c).also { pad ->
-                                        pad.onSignedChanged = { signed -> hasSignature = signed }
+                                        pad.onSignedChanged = { signed ->
+                                            hasSignature = signed
+                                            if (signed) errorText = ""
+                                        }
                                         signaturePadRef = pad
                                     }
                                 },
@@ -581,7 +683,17 @@ fun MbEntryDialog(
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = skipSignature, onCheckedChange = { skipSignature = it })
+                            Checkbox(
+                                checked = skipSignature,
+                                onCheckedChange = { checked ->
+                                    skipSignature = checked
+                                    errorText = ""
+                                    if (checked) {
+                                        hasSignature = false
+                                        signaturePadRef = null
+                                    }
+                                },
+                            )
                             Text(
                                 text = tr("बिना हस्ताक्षर के सेव करें", "Save without signature"),
                                 style = MaterialTheme.typography.bodySmall,
@@ -641,45 +753,214 @@ fun MbEntryDialog(
                             )
                         }
                     }
-
-                    if (errorText.isNotBlank()) {
-                        Text(
-                            text = errorText,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = fs.danger,
-                        )
-                    }
                 }
 
-                // Bottom Save Button
+                // Bottom Save Bar — always visible, with pinned inline error banner right above button
                 Surface(color = fs.dialogBg) {
-                    val btnColor = if (action == MbAction.ISSUE) fs.orange else fs.success
-                    val btnText = when {
-                        saving -> tr("सेव हो रहा है...", "Saving...")
-                        skipPin && action == MbAction.ISSUE -> tr("✓ सेव करें (मैंने दी)", "✓ Save (Given by Me)")
-                        skipPin && action == MbAction.RETURN -> tr("✓ सेव करें (वापस मिली)", "✓ Save (Returned to Me)")
-                        action == MbAction.ISSUE -> tr("✓ PIN सत्यापित व सेव (मैंने दी)", "✓ Verify PIN & Save (Given)")
-                        else -> tr("✓ PIN सत्यापित व सेव (वापस मिली)", "✓ Verify PIN & Save (Returned)")
-                    }
-                    Button(
-                        onClick = { validateAndSave(forceDuplicate = false) },
-                        enabled = !saving,
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .height(50.dp),
-                        shape = RoundedCornerShape(25.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = btnColor,
-                            contentColor = androidx.compose.ui.graphics.Color.White,
-                        ),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(btnText, style = MaterialTheme.typography.labelLarge)
+                        if (errorText.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = fs.dangerBg,
+                                border = BorderStroke(1.dp, fs.dangerBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = errorText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = fs.danger,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+
+                        val btnColor = if (action == MbAction.ISSUE) fs.orange else fs.success
+                        val btnText = when {
+                            saving -> tr("सेव हो रहा है...", "Saving...")
+                            skipPin && action == MbAction.ISSUE -> tr("✓ सेव करें (मैंने दी)", "✓ Save (Given by Me)")
+                            skipPin && action == MbAction.RETURN -> tr("✓ सेव करें (वापस मिली)", "✓ Save (Returned to Me)")
+                            action == MbAction.ISSUE -> tr("✓ PIN सत्यापित व सेव (मैंने दी)", "✓ Verify PIN & Save (Given)")
+                            else -> tr("✓ PIN सत्यापित व सेव (वापस मिली)", "✓ Verify PIN & Save (Returned)")
+                        }
+                        Button(
+                            onClick = { validateAndSave(forceDuplicate = false) },
+                            enabled = !saving,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(25.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = btnColor,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Text(btnText, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
             }
         }
+    }
+
+    // ---- Validation, Wrong-PIN & Reset Popups ----
+    when (val popup = activePopup) {
+        is EntryPopup.WrongPin -> {
+            AlertDialog(
+                onDismissRequest = {
+                    activePopup = null
+                    pin1 = ""
+                },
+                title = {
+                    Text(
+                        text = tr("❌ गलत PIN!", "❌ Incorrect PIN!"),
+                        color = fs.danger,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                text = {
+                    Text(
+                        text = tr(
+                            "${popup.personName} का दर्ज किया गया 4-अंकीय PIN गलत है।\n\nकृपया सही PIN दोबारा दर्ज करें, या यदि वे PIN भूल गए हैं तो अपने फ़ोन के PIN से इसे रीसेट करें।",
+                            "The 4-digit PIN entered for ${popup.personName} is incorrect.\n\nPlease enter the correct PIN again, or reset it using your phone's screen lock PIN.",
+                        ),
+                        color = fs.textPrimary,
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            activePopup = null
+                            pin1 = ""
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = fs.danger,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text(tr("दोबारा लिखें", "Try Again"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            val name = popup.personName
+                            activePopup = null
+                            triggerPinReset(name)
+                        },
+                    ) {
+                        Text(tr("🔒 PIN रीसेट करें", "🔒 Reset PIN"), color = fs.warning)
+                    }
+                },
+            )
+        }
+
+        is EntryPopup.MissingSignature -> {
+            AlertDialog(
+                onDismissRequest = { activePopup = null },
+                title = {
+                    Text(
+                        text = tr("✍ हस्ताक्षर आवश्यक", "✍ Signature Required"),
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                text = {
+                    Text(
+                        text = tr(
+                            "PIN सही है! आगे बढ़ने के लिए कृपया नीचे हस्ताक्षर बॉक्स में हस्ताक्षर करें, या 'बिना हस्ताक्षर सेव करें' चुनें।",
+                            "PIN verified! Please sign in the signature pad below, or choose 'Save without signature'.",
+                        ),
+                        color = fs.textPrimary,
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            activePopup = null
+                            skipSignature = true
+                            hasSignature = false
+                            signaturePadRef = null
+                            validateAndSave(forceDuplicate = false, overrideSkipSignature = true)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (action == MbAction.ISSUE) fs.orange else fs.success,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text(tr("बिना हस्ताक्षर सेव करें", "Save Without Signature"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            activePopup = null
+                            scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
+                        },
+                    ) {
+                        Text(tr("हस्ताक्षर करें", "Go to Signature"))
+                    }
+                },
+            )
+        }
+
+        is EntryPopup.Warning -> {
+            AlertDialog(
+                onDismissRequest = { activePopup = null },
+                title = {
+                    Text(
+                        text = popup.title,
+                        color = fs.danger,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                text = { Text(popup.message, color = fs.textPrimary) },
+                confirmButton = {
+                    Button(onClick = { activePopup = null }) {
+                        Text(tr("ठीक है", "OK"))
+                    }
+                },
+            )
+        }
+
+        is EntryPopup.PinResetDone -> {
+            AlertDialog(
+                onDismissRequest = { activePopup = null },
+                title = {
+                    Text(
+                        text = tr("✅ PIN रीसेट हो गया", "✅ PIN Reset Successful"),
+                        color = fs.success,
+                        fontWeight = FontWeight.Bold,
+                    )
+                },
+                text = {
+                    Text(
+                        text = tr(
+                            "${popup.personName} का पुराना PIN फ़ोन लॉक अनुमति से हटा दिया गया है। अब आप इनके लिए नया 4-अंकीय PIN सेट कर सकते हैं।",
+                            "${popup.personName}'s old PIN has been reset after phone PIN authorization. You can now set a new 4-digit PIN.",
+                        ),
+                        color = fs.textPrimary,
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { activePopup = null },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = fs.success,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text(tr("ठीक है", "OK"))
+                    }
+                },
+            )
+        }
+
+        null -> Unit
     }
 
     if (showDupConfirm && dupWarning != null) {
