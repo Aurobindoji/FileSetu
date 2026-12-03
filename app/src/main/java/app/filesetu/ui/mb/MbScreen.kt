@@ -67,10 +67,6 @@ fun MbScreen(mbState: MbState) {
     var timelineMb by rememberSaveable { mutableStateOf<String?>(null) }
     var editingRecord by remember { mutableStateOf<MbRecord?>(null) }
 
-    var showManageBooks by rememberSaveable { mutableStateOf(false) }
-    var showManagePersons by rememberSaveable { mutableStateOf(false) }
-    var showExportBackup by rememberSaveable { mutableStateOf(false) }
-
     fun openNewHandover(mb: String = "", action: MbAction = MbAction.ISSUE) {
         entryPrefillMb = mb
         entryPrefillActionWire = action.wire
@@ -153,61 +149,17 @@ fun MbScreen(mbState: MbState) {
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. Primary Action Buttons
+        // 1. Primary Action Button (MBs / Persons / Export moved to Settings for a clean MB workspace)
         item(key = "mb_actions") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { openNewHandover() },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(24.dp),
-                ) {
-                    Text(
-                        text = tr("+ नया लेन-देन (MB दें / वापस लें)", "+ New Handover (Give / Return MB)"),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            deviceAuth(
-                                trFor(lang, "MB प्रबंधन लॉक", "Unlock MB Manager"),
-                                trFor(lang, "फ़ोन स्क्रीन लॉक से पुष्टि करें", "Verify with phone screen lock"),
-                            ) { showManageBooks = true }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, fs.cardBorder),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    ) {
-                        Text(tr("📒 MBs", "📒 MBs"), style = MaterialTheme.typography.labelMedium, color = fs.textPrimary)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            deviceAuth(
-                                trFor(lang, "व्यक्ति प्रबंधन लॉक", "Unlock Persons Manager"),
-                                trFor(lang, "फ़ोन स्क्रीन लॉक से पुष्टि करें", "Verify with phone screen lock"),
-                            ) { showManagePersons = true }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, fs.cardBorder),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    ) {
-                        Text(tr("👤 व्यक्ति", "👤 Persons"), style = MaterialTheme.typography.labelMedium, color = fs.textPrimary)
-                    }
-                    OutlinedButton(
-                        onClick = { showExportBackup = true },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, fs.accentBorder),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                    ) {
-                        Text(tr("📦 बैकअप", "📦 Export"), style = MaterialTheme.typography.labelMedium, color = fs.accent)
-                    }
-                }
+            Button(
+                onClick = { openNewHandover() },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(24.dp),
+            ) {
+                Text(
+                    text = tr("+ नया लेन-देन (MB दें / वापस लें)", "+ New Handover (Give / Retrieve MB)"),
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
         }
 
@@ -380,8 +332,8 @@ fun MbScreen(mbState: MbState) {
                         1 -> tr("अभी कोई भी MB दूसरे को नहीं दी गई है — सभी आपके पास हैं।", "No MBs currently given out — all are with you.")
                         2 -> tr("अभी आपके पास कोई MB नहीं है।", "No MBs currently with you.")
                         else -> tr(
-                            "अभी कोई MB पंजीकृत नहीं है। ऊपर '📒 MBs' से अपनी कार्यालय MBs जोड़ें।",
-                            "No office MBs registered yet. Tap '📒 MBs' above to add yours.",
+                            "अभी कोई MB पंजीकृत नहीं है। ऊपर ⚙ सेटिंग्स → MB रजिस्टर प्रबंधन से अपनी MBs जोड़ें।",
+                            "No office MBs registered yet. Open ⚙ Settings → MB Register Management to add yours.",
                         )
                     }
                     Text(
@@ -506,17 +458,5 @@ fun MbScreen(mbState: MbState) {
             onDismiss = { editingRecord = null },
             onSaved = { editingRecord = null },
         )
-    }
-
-    if (showManageBooks) {
-        ManageBooksDialog(mbState = mbState, onDismiss = { showManageBooks = false })
-    }
-
-    if (showManagePersons) {
-        ManagePersonsDialog(mbState = mbState, onDismiss = { showManagePersons = false })
-    }
-
-    if (showExportBackup) {
-        MbExportBackupDialog(mbState = mbState, onDismiss = { showExportBackup = false })
     }
 }

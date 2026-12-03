@@ -477,7 +477,7 @@ fun MbBookCard(
             }
             TextButton(onClick = onQuickAction) {
                 Text(
-                    text = if (isOut) tr("वापस लें", "Return") else tr("दें", "Give"),
+                    text = if (isOut) tr("वापस लें", "Retrieve") else tr("दें", "Give"),
                     color = if (isOut) fs.success else fs.orange,
                     fontWeight = FontWeight.Bold,
                 )
@@ -594,7 +594,7 @@ fun MbRecordCard(
                     onClick = onQuickReturn,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 ) {
-                    Text(tr("↩ वापस लें", "↩ Return"), color = fs.success, fontWeight = FontWeight.Bold)
+                    Text(tr("↩ वापस लें", "↩ Retrieve"), color = fs.success, fontWeight = FontWeight.Bold)
                 }
             }
         }

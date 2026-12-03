@@ -417,7 +417,7 @@ fun MbEntryDialog(
                             modifier = Modifier.weight(1f),
                         )
                         MorphePillButton(
-                            text = tr("वापस मिली (Returned)", "Returned to Me"),
+                            text = tr("वापस मिली (Retrieve)", "Retrieve MB"),
                             selected = action == MbAction.RETURN,
                             onClick = {
                                 actionWire = MbAction.RETURN.wire
@@ -784,9 +784,9 @@ fun MbEntryDialog(
                         val btnText = when {
                             saving -> tr("सेव हो रहा है...", "Saving...")
                             skipPin && action == MbAction.ISSUE -> tr("✓ सेव करें (मैंने दी)", "✓ Save (Given by Me)")
-                            skipPin && action == MbAction.RETURN -> tr("✓ सेव करें (वापस मिली)", "✓ Save (Returned to Me)")
+                            skipPin && action == MbAction.RETURN -> tr("✓ सेव करें (वापस मिली)", "✓ Save (Retrieved)")
                             action == MbAction.ISSUE -> tr("✓ PIN सत्यापित व सेव (मैंने दी)", "✓ Verify PIN & Save (Given)")
-                            else -> tr("✓ PIN सत्यापित व सेव (वापस मिली)", "✓ Verify PIN & Save (Returned)")
+                            else -> tr("✓ PIN सत्यापित व सेव (वापस मिली)", "✓ Verify PIN & Save (Retrieved)")
                         }
                         Button(
                             onClick = { validateAndSave(forceDuplicate = false) },

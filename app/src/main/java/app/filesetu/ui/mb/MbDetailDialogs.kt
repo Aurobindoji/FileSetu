@@ -274,7 +274,7 @@ fun MbRecordDetailDialog(
                             contentColor = androidx.compose.ui.graphics.Color.White,
                         ),
                     ) {
-                        Text(tr("↩ इस MB को वापस प्राप्त करें", "↩ Mark MB Returned"))
+                        Text(tr("↩ इस MB को वापस प्राप्त करें", "↩ Retrieve MB"))
                     }
                 }
 
@@ -416,7 +416,7 @@ fun MbTimelineDialog(
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = fs.success),
                     ) {
-                        Text(tr("↩ वापस लें", "↩ Return MB"))
+                        Text(tr("↩ वापस लें", "↩ Retrieve MB"))
                     }
                 }
 

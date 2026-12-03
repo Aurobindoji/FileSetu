@@ -229,6 +229,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         SettingsOverlay(
                             settings = settings,
+                            mbState = mbState,
                             updateStatus = updateStatus,
                             isBatteryOptimized = isBatteryOptimized,
                             onOpenBatterySettings = { openBatteryOptimizationSettings() },

@@ -48,25 +48,38 @@ import app.filesetu.core.AppContainer
 import app.filesetu.core.AppLang
 import app.filesetu.core.AppSettings
 import app.filesetu.core.BgStyle
+import app.filesetu.core.LocalLang
 import app.filesetu.core.ThemeMode
 import app.filesetu.core.UpdateStatus
+import app.filesetu.core.rememberDeviceAuthGuard
 import app.filesetu.core.tr
+import app.filesetu.core.trFor
+import app.filesetu.mb.MbState
 import app.filesetu.theme.BgStyleIcon
 import app.filesetu.theme.LocalFsColors
 import app.filesetu.theme.MorpheCard
 import app.filesetu.theme.MorphePillButton
 import app.filesetu.theme.MorpheSwitchCard
+import app.filesetu.ui.mb.ManageBooksDialog
+import app.filesetu.ui.mb.ManagePersonsDialog
+import app.filesetu.ui.mb.MbExportBackupDialog
 
 @Composable
 fun SettingsOverlay(
     settings: AppSettings,
+    mbState: MbState,
     updateStatus: UpdateStatus,
     isBatteryOptimized: Boolean,
     onOpenBatterySettings: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onClose: () -> Unit,
 ) {
+    val lang = LocalLang.current
+    val deviceAuth = rememberDeviceAuthGuard()
     var showBgPicker by rememberSaveable { mutableStateOf(false) }
+    var showManageBooks by rememberSaveable { mutableStateOf(false) }
+    var showManagePersons by rememberSaveable { mutableStateOf(false) }
+    var showExportBackup by rememberSaveable { mutableStateOf(false) }
 
     BackHandler {
         if (showBgPicker) showBgPicker = false else onClose()
@@ -92,9 +105,23 @@ fun SettingsOverlay(
             } else {
                 MainSettingsPage(
                     settings = settings,
+                    mbState = mbState,
                     updateStatus = updateStatus,
                     isBatteryOptimized = isBatteryOptimized,
                     onOpenBgPicker = { showBgPicker = true },
+                    onOpenManageBooks = {
+                        deviceAuth(
+                            trFor(lang, "MB प्रबंधन लॉक", "Unlock MB Manager"),
+                            trFor(lang, "फ़ोन स्क्रीन लॉक से पुष्टि करें", "Verify with phone screen lock"),
+                        ) { showManageBooks = true }
+                    },
+                    onOpenManagePersons = {
+                        deviceAuth(
+                            trFor(lang, "व्यक्ति प्रबंधन लॉक", "Unlock Persons Manager"),
+                            trFor(lang, "फ़ोन स्क्रीन लॉक से पुष्टि करें", "Verify with phone screen lock"),
+                        ) { showManagePersons = true }
+                    },
+                    onOpenExportBackup = { showExportBackup = true },
                     onOpenBatterySettings = onOpenBatterySettings,
                     onOpenUpdateDialog = onOpenUpdateDialog,
                     onClose = onClose,
@@ -102,14 +129,28 @@ fun SettingsOverlay(
             }
         }
     }
+
+    if (showManageBooks) {
+        ManageBooksDialog(mbState = mbState, onDismiss = { showManageBooks = false })
+    }
+    if (showManagePersons) {
+        ManagePersonsDialog(mbState = mbState, onDismiss = { showManagePersons = false })
+    }
+    if (showExportBackup) {
+        MbExportBackupDialog(mbState = mbState, onDismiss = { showExportBackup = false })
+    }
 }
 
 @Composable
 private fun MainSettingsPage(
     settings: AppSettings,
+    mbState: MbState,
     updateStatus: UpdateStatus,
     isBatteryOptimized: Boolean,
     onOpenBgPicker: () -> Unit,
+    onOpenManageBooks: () -> Unit,
+    onOpenManagePersons: () -> Unit,
+    onOpenExportBackup: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onClose: () -> Unit,
@@ -130,12 +171,63 @@ private fun MainSettingsPage(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         )
         Text(
-            text = tr("थीम, बैकग्राउंड एनिमेशन, सुरक्षा और भाषा", "Theme, background animation, privacy & language"),
+            text = tr("MB प्रबंधन, थीम, सुरक्षा और अपडेट", "MB management, theme, privacy & updates"),
             style = MaterialTheme.typography.bodySmall,
             color = fs.textMuted,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        // MB Register Management Card (MBs | Persons | Export)
+        MorpheCard(padding = PaddingValues(14.dp)) {
+            Text(
+                text = tr("📒 MB रजिस्टर प्रबंधन", "📒 MB Register Management"),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = fs.textPrimary,
+            )
+            Text(
+                text = tr(
+                    "कार्यालय MB जोड़ें/संपादित करें (${mbState.books.size}), व्यक्ति व PIN (${mbState.persons.size}) तथा बैकअप/एक्सपोर्ट",
+                    "Manage office MBs (${mbState.books.size}), persons & PINs (${mbState.persons.size}), and export/backup",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = fs.textMuted,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onOpenManageBooks,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, fs.cardBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Text(tr("📒 MBs", "📒 MBs"), style = MaterialTheme.typography.labelMedium, color = fs.textPrimary)
+                }
+                OutlinedButton(
+                    onClick = onOpenManagePersons,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, fs.cardBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Text(tr("👤 व्यक्ति", "👤 Persons"), style = MaterialTheme.typography.labelMedium, color = fs.textPrimary)
+                }
+                OutlinedButton(
+                    onClick = onOpenExportBackup,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, fs.accentBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                ) {
+                    Text(tr("📦 बैकअप", "📦 Export"), style = MaterialTheme.typography.labelMedium, color = fs.accent)
+                }
+            }
+        }
 
         // Background Animation shortcut card
         MorpheCard(onClick = onOpenBgPicker) {
