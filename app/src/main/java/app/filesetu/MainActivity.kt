@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -136,6 +138,7 @@ class MainActivity : ComponentActivity() {
                     if (event == Lifecycle.Event.ON_RESUME) {
                         isBatteryOptimized = checkBatteryOptimized()
                         AppContainer.network.refresh()
+                        AppContainer.updater.checkIfStale()
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(obs)
@@ -414,17 +417,24 @@ private fun TopAppHeader(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (updateBadgeVersion != null) {
-                OutlinedButton(
+                val updateBtnLabel = when (updateStatus) {
+                    is UpdateStatus.Downloading -> tr("⬇ डाउनलोड...", "⬇ Updating...")
+                    is UpdateStatus.ReadyToInstall -> tr("📦 इंस्टॉल", "📦 Install")
+                    else -> tr("⬇ अपडेट", "⬇ Update")
+                }
+                Button(
                     onClick = onOpenUpdate,
                     shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(1.2.dp, fs.success),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = fs.success,
+                        contentColor = androidx.compose.ui.graphics.Color.White,
+                    ),
                 ) {
                     Text(
-                        text = "⬇ v$updateBadgeVersion",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = updateBtnLabel,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = fs.success,
                     )
                 }
             }

@@ -66,16 +66,24 @@ class AppUpdater(
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
     @Volatile
-    private var startupChecked = false
+    private var lastCheckMs: Long = 0L
 
     fun checkOnStartupOnce() {
-        if (startupChecked) return
-        startupChecked = true
+        if (lastCheckMs > 0L) return
+        lastCheckMs = System.currentTimeMillis()
+        checkForUpdate(silent = true)
+    }
+
+    fun checkIfStale(minIntervalMs: Long = 5 * 60_000L) {
+        val now = System.currentTimeMillis()
+        if (now - lastCheckMs < minIntervalMs) return
+        lastCheckMs = now
         checkForUpdate(silent = true)
     }
 
     fun checkForUpdate(silent: Boolean = false) {
         if (downloadJob?.isActive == true) return
+        lastCheckMs = System.currentTimeMillis()
         checkJob?.cancel()
         checkJob = scope.launch(Dispatchers.IO) {
             if (!silent) {
