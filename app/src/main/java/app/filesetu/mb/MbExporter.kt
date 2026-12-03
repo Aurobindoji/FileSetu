@@ -106,7 +106,7 @@ object MbExporter {
                     return "data:$mime;base64,$b64"
                 }
             }
-            return "/api/mb/file/${Uri.encode(fileName)}"
+            return "/api/mb/file/${java.net.URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")}"
         }
 
         val rowsHtml = if (list.isEmpty()) {

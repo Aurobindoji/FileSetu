@@ -63,7 +63,8 @@
       mbIssStat: n => `बाहर: ${n}`,
       mbRetStat: n => `मेरे पास: ${n}`,
       mbTotStat: n => `कुल MB: ${n}`,
-      mbIssued: "मैंने दी",
+      mbIssued: "अभी बाहर",
+      mbIssuedPast: "दी गई थी (वापस)",
       mbReturned: "वापस मिली",
       mbEmptyIss: "अभी कोई भी MB बाहर नहीं है।",
       mbEmpty: "कोई प्रविष्टि नहीं मिली।",
@@ -136,7 +137,8 @@
       mbIssStat: n => `Given Out: ${n}`,
       mbRetStat: n => `With Me: ${n}`,
       mbTotStat: n => `Total MBs: ${n}`,
-      mbIssued: "Given",
+      mbIssued: "Holding Now",
+      mbIssuedPast: "Given (Returned)",
       mbReturned: "Returned",
       mbEmptyIss: "No MBs currently given out.",
       mbEmpty: "No matching records.",
@@ -924,7 +926,10 @@
     const cols = T("mbCols");
     const rows = list.map(r => {
       const iss = r.action === "ISSUE";
-      const badge = `<span class="badge ${iss ? "iss" : "ret"}">${iss ? T("mbIssued") : T("mbReturned")}</span>`;
+      const activeIss = iss && givenSet.has(r.id);
+      const badgeCls = activeIss ? "iss" : (iss ? "past" : "ret");
+      const badgeTxt = activeIss ? T("mbIssued") : (iss ? T("mbIssuedPast") : T("mbReturned"));
+      const badge = `<span class="badge ${badgeCls}">${badgeTxt}</span>`;
       const person = `<b>${esc(r.personName)}</b>` +
         (r.designation ? `<div class="sub">${esc(r.designation)}</div>` : "") +
         (r.phone ? `<div class="sub">${esc(r.phone)}</div>` : "");

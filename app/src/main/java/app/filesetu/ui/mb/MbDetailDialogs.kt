@@ -197,10 +197,23 @@ fun MbRecordDetailDialog(
                             color = fs.textPrimary,
                         )
                         val isIss = record.action == MbAction.ISSUE
+                        val isClosedIss = isIss && !isCurrentlyGiven
                         MorpheBadge(
-                            text = if (isIss) tr("मैंने दी", "Given") else tr("वापस मिली", "Returned"),
-                            textColor = if (isIss) fs.orange else fs.success,
-                            bgColor = if (isIss) fs.orangeBg else fs.successBg,
+                            text = when {
+                                isIss && isCurrentlyGiven -> tr("अभी बाहर (दी गई)", "Holding Now")
+                                isClosedIss -> tr("दी गई थी (वापस)", "Given (Returned)")
+                                else -> tr("वापस मिली", "Returned")
+                            },
+                            textColor = when {
+                                isIss && isCurrentlyGiven -> fs.orange
+                                isClosedIss -> fs.textMuted
+                                else -> fs.success
+                            },
+                            bgColor = when {
+                                isIss && isCurrentlyGiven -> fs.orangeBg
+                                isClosedIss -> fs.cardBorder.copy(alpha = 0.35f)
+                                else -> fs.successBg
+                            },
                         )
                     }
                     TextButton(onClick = onDismiss) { Text("✕", color = fs.textMuted) }
@@ -431,6 +444,7 @@ fun MbTimelineDialog(
                             MbRecordCard(
                                 record = rec,
                                 hidePersonName = false,
+                                isCurrentlyGiven = rec.id in mbState.stats.currentlyGivenRecordIds,
                                 onClick = { onSelectRecord(rec) },
                             )
                         }

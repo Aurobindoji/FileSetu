@@ -352,6 +352,7 @@ table.mb th { color: var(--muted); font-size: 12px; font-weight: 700; }
   font-weight: 700;
 }
 .badge.iss { background: var(--warn-bg); color: var(--warn); }
+.badge.past { background: rgba(148, 163, 184, 0.18); color: var(--muted); }
 .badge.ret { background: var(--ok-bg); color: var(--ok); }
 .thumb-sig {
   max-height: 40px;

@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.filesetu.core.AppContainer
@@ -38,6 +39,7 @@ import app.filesetu.mb.MbCrypto
 import app.filesetu.mb.MbRecord
 import app.filesetu.mb.MbState
 import app.filesetu.theme.LocalFsColors
+import app.filesetu.theme.MorpheCard
 import kotlinx.coroutines.launch
 
 @Composable
@@ -113,6 +115,7 @@ fun MbScreen(mbState: MbState) {
     }
 
     val personMode = resolvedPersonName.isNotBlank()
+    var showPersonHistory by rememberSaveable(resolvedPersonName) { mutableStateOf(false) }
     val qLower = searchQuery.trim().lowercase()
 
     // Person's full handover history when a person is selected
@@ -248,19 +251,22 @@ fun MbScreen(mbState: MbState) {
             )
         }
 
-        // 4. Person Mode -> Single Person Heading + Full History for that Person
+        // 4. Person Mode -> Single Person Heading + Active Holding MBs + Collapsible Past History
         if (personMode) {
+            val activeHoldingRecords = personHistoryRecords.filter {
+                it.id in mbState.stats.currentlyGivenRecordIds
+            }
+            val pastHistoryRecords = personHistoryRecords.filterNot {
+                it.id in mbState.stats.currentlyGivenRecordIds
+            }
+
             item(key = "person_header") {
                 val prof = mbState.findPerson(resolvedPersonName)
-                val pk = MbCrypto.norm(resolvedPersonName)
-                val holding = mbState.stats.latestByMb.values.count {
-                    it.action == MbAction.ISSUE && MbCrypto.norm(it.personName) == pk
-                }
                 MbPersonHeaderCard(
                     personName = resolvedPersonName,
                     designation = prof?.designation ?: personHistoryRecords.firstOrNull()?.designation.orEmpty(),
                     phone = prof?.phone ?: personHistoryRecords.firstOrNull()?.phone.orEmpty(),
-                    currentlyHoldingCount = holding,
+                    currentlyHoldingCount = activeHoldingRecords.size,
                     totalHandovers = personHistoryRecords.size,
                     onClear = {
                         focusedPerson = ""
@@ -269,7 +275,89 @@ fun MbScreen(mbState: MbState) {
                 )
             }
 
-            if (personHistoryRecords.isEmpty()) {
+            // 4a. Currently Holding Section (always crystal clear!)
+            item(key = "person_holding_header") {
+                Text(
+                    text = tr(
+                        "📌 अभी इनके पास (${activeHoldingRecords.size} MB)",
+                        "📌 Currently Holding (${activeHoldingRecords.size} MB)",
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (activeHoldingRecords.isNotEmpty()) fs.orange else fs.success,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+
+            if (activeHoldingRecords.isEmpty()) {
+                item(key = "person_holding_empty") {
+                    MorpheCard(
+                        containerColor = fs.successBg,
+                        borderColor = fs.success.copy(alpha = 0.6f),
+                        padding = PaddingValues(12.dp),
+                        cornerRadius = 14.dp,
+                    ) {
+                        Text(
+                            text = tr(
+                                "✓ अभी $resolvedPersonName के पास कोई भी MB बकाया नहीं है (0 MB)।",
+                                "✓ $resolvedPersonName is currently holding 0 MBs — all returned.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = fs.success,
+                        )
+                    }
+                }
+            } else {
+                items(activeHoldingRecords, key = { "phold_${it.id}" }) { rec ->
+                    MbRecordCard(
+                        record = rec,
+                        hidePersonName = true,
+                        isCurrentlyGiven = true,
+                        onClick = { detailRecord = rec },
+                        onQuickReturn = { openNewHandover(mb = rec.mbNumber, action = MbAction.RETURN) },
+                    )
+                }
+            }
+
+            // 4b. Past Completed Handover History Section (collapsed by default — tap to view right here!)
+            if (pastHistoryRecords.isNotEmpty()) {
+                item(key = "person_history_toggle") {
+                    OutlinedButton(
+                        onClick = { showPersonHistory = !showPersonHistory },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, if (showPersonHistory) fs.accentBorder else fs.cardBorder),
+                    ) {
+                        Text(
+                            text = if (showPersonHistory) {
+                                tr(
+                                    "📜 इतिहास छुपाएँ (${pastHistoryRecords.size}) ▴",
+                                    "📜 Hide History (${pastHistoryRecords.size}) ▴",
+                                )
+                            } else {
+                                tr(
+                                    "📜 इतिहास देखें (${pastHistoryRecords.size}) ▾",
+                                    "📜 View History (${pastHistoryRecords.size}) ▾",
+                                )
+                            },
+                            color = if (showPersonHistory) fs.accent else fs.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                if (showPersonHistory) {
+                    items(pastHistoryRecords, key = { "prec_${it.id}" }) { rec ->
+                        MbRecordCard(
+                            record = rec,
+                            hidePersonName = true,
+                            isCurrentlyGiven = false,
+                            onClick = { detailRecord = rec },
+                            onQuickReturn = null,
+                        )
+                    }
+                }
+            } else if (personHistoryRecords.isEmpty()) {
                 item(key = "empty_person_records") {
                     Text(
                         text = tr("इस व्यक्ति का अभी कोई लेन-देन इतिहास नहीं है।", "No handover history for this person yet."),
@@ -277,18 +365,6 @@ fun MbScreen(mbState: MbState) {
                         color = fs.textMuted,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
-                    )
-                }
-            } else {
-                items(personHistoryRecords, key = { "prec_${it.id}" }) { rec ->
-                    val isGivenNow = rec.id in mbState.stats.currentlyGivenRecordIds
-                    MbRecordCard(
-                        record = rec,
-                        hidePersonName = true,
-                        onClick = { detailRecord = rec },
-                        onQuickReturn = if (isGivenNow) {
-                            { openNewHandover(mb = rec.mbNumber, action = MbAction.RETURN) }
-                        } else null,
                     )
                 }
             }

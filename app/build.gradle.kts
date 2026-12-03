@@ -19,8 +19,8 @@ android {
         applicationId = "app.filesetu"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "1.0.10"
+        versionCode = 34
+        versionName = "1.0.11"
     }
 
     signingConfigs {
@@ -75,4 +75,7 @@ dependencies {
     implementation("io.ktor:ktor-server-cio:$ktor")
     implementation("io.ktor:ktor-server-auto-head-response:$ktor")
     implementation("org.slf4j:slf4j-nop:2.0.17")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

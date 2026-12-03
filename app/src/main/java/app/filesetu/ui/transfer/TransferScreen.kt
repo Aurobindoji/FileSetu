@@ -645,7 +645,7 @@ fun TransferScreen(
                 )
             }
         } else {
-            items(state.received, key = { "in_${it.time}_${it.name}" }) { item ->
+            items(state.received, key = { "in_${it.time}_${it.uri}" }) { item ->
                 ReceivedFileRow(
                     file = item,
                     onOpen = { openUri(ctx, item.uri) },

@@ -512,7 +512,7 @@ class TransferServer(
     private fun buildMbJson(): String {
         val st = mbRepo.state.value
         val booksArr = JSONArray()
-        for (b in st.books) {
+        for (b in st.unifiedBooks()) {
             booksArr.put(
                 JSONObject()
                     .put("mbNumber", b.mbNumber)
