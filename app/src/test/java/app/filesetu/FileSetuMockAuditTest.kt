@@ -165,6 +165,11 @@ class FileSetuMockAuditTest {
         assertTrue(AppUpdater.isNewerVersion("2.0.0", "1.9.9"))
         assertFalse(AppUpdater.isNewerVersion("1.0.10", "1.0.10"))
         assertFalse(AppUpdater.isNewerVersion("v1.0.9", "1.0.10"))
+
+        // Daily check gating (runs once per calendar day)
+        assertTrue(AppUpdater.shouldRunDailyCheck("", "2026-12-03"))
+        assertTrue(AppUpdater.shouldRunDailyCheck("2026-12-02", "2026-12-03"))
+        assertFalse(AppUpdater.shouldRunDailyCheck("2026-12-03", "2026-12-03"))
     }
 
     @Test

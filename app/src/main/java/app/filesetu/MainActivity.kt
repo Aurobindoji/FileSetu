@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppContainer.init(this)
-        AppContainer.updater.checkOnStartupOnce()
+        AppContainer.updater.checkOncePerDay()
         publishShareShortcut()
         handleIncomingIntent(intent)
 
@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
                     if (event == Lifecycle.Event.ON_RESUME) {
                         isBatteryOptimized = checkBatteryOptimized()
                         AppContainer.network.refresh()
-                        AppContainer.updater.checkIfStale()
+                        AppContainer.updater.checkOncePerDay()
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(obs)
@@ -425,7 +425,7 @@ private fun TopAppHeader(
                 Button(
                     onClick = onOpenUpdate,
                     shape = RoundedCornerShape(22.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = fs.success,
                         contentColor = androidx.compose.ui.graphics.Color.White,
@@ -433,8 +433,10 @@ private fun TopAppHeader(
                 ) {
                     Text(
                         text = updateBtnLabel,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -442,12 +444,17 @@ private fun TopAppHeader(
                 onClick = onOpenSettings,
                 shape = RoundedCornerShape(22.dp),
                 border = BorderStroke(1.dp, fs.cardBorder),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    horizontal = if (updateBadgeVersion != null) 10.dp else 14.dp,
+                    vertical = 8.dp,
+                ),
             ) {
                 Text(
                     text = "⚙ ${tr("सेटिंग्स", "Settings")}",
                     style = MaterialTheme.typography.labelLarge,
                     color = fs.accent,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }

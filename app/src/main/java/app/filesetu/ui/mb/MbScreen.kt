@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,7 @@ import kotlinx.coroutines.launch
 fun MbScreen(mbState: MbState) {
     val fs = LocalFsColors.current
     val lang = LocalLang.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     val deviceAuth = rememberDeviceAuthGuard()
 
@@ -209,7 +211,7 @@ fun MbScreen(mbState: MbState) {
             }
         }
 
-        // 2. Single Clean Row of 3 Buttons: My MB | Given Out | With Me
+        // 2. Single Clean Row of 3 Buttons: My MB | Given Out | With Me (ALWAYS works, even while searching a person!)
         item(key = "mb_stats") {
             MbStatsRow(
                 stats = mbState.stats,
@@ -218,6 +220,8 @@ fun MbScreen(mbState: MbState) {
                 onSelectFilter = {
                     activeFilter = it
                     focusedPerson = ""
+                    searchQuery = ""
+                    focusManager.clearFocus()
                 },
             )
         }

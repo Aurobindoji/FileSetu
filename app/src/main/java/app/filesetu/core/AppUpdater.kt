@@ -59,31 +59,32 @@ class AppUpdater(
     private val ctx: Context,
     private val scope: CoroutineScope,
 ) {
+    private val prefs = ctx.applicationContext.getSharedPreferences(SettingsRepository.PREFS_NAME, Context.MODE_PRIVATE)
     private val updatesDir: File = File(ctx.cacheDir, "updates").apply { mkdirs() }
     private val _status = MutableStateFlow<UpdateStatus>(UpdateStatus.Idle)
     val status: StateFlow<UpdateStatus> = _status.asStateFlow()
 
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
-    @Volatile
-    private var lastCheckMs: Long = 0L
 
-    fun checkOnStartupOnce() {
-        if (lastCheckMs > 0L) return
-        lastCheckMs = System.currentTimeMillis()
-        checkForUpdate(silent = true)
+    init {
+        restoreCachedUpdate()
     }
 
-    fun checkIfStale(minIntervalMs: Long = 5 * 60_000L) {
-        val now = System.currentTimeMillis()
-        if (now - lastCheckMs < minIntervalMs) return
-        lastCheckMs = now
+    /**
+     * Checks GitHub Releases automatically at most once per calendar day.
+     * If an update was already discovered earlier, the cached update stays visible
+     * on the Home Screen immediately until the app is updated.
+     */
+    fun checkOncePerDay() {
+        restoreCachedUpdate()
+        val lastDay = prefs.getString(KEY_LAST_CHECK_DAY, "").orEmpty()
+        if (!shouldRunDailyCheck(lastDay, Formatters.todayKey())) return
         checkForUpdate(silent = true)
     }
 
     fun checkForUpdate(silent: Boolean = false) {
         if (downloadJob?.isActive == true) return
-        lastCheckMs = System.currentTimeMillis()
         checkJob?.cancel()
         checkJob = scope.launch(Dispatchers.IO) {
             if (!silent) {
@@ -91,23 +92,26 @@ class AppUpdater(
             }
             try {
                 val rel = fetchLatestRelease()
+                // Mark today as checked only after a successful GitHub response
+                prefs.edit().putString(KEY_LAST_CHECK_DAY, Formatters.todayKey()).apply()
+
                 if (rel == null) {
+                    clearCachedRelease()
                     if (!silent) {
                         _status.value = UpdateStatus.UpToDate(BuildConfig.VERSION_NAME, System.currentTimeMillis())
                     }
                     return@launch
                 }
                 if (isNewerVersion(rel.versionName, BuildConfig.VERSION_NAME)) {
-                    val cached = rel.apkName?.let { File(updatesDir, safeFileName(it)) }
-                    if (cached != null && cached.exists() && cached.length() > 100_000L &&
-                        (rel.apkSizeBytes <= 0L || cached.length() == rel.apkSizeBytes)
-                    ) {
-                        _status.value = UpdateStatus.ReadyToInstall(rel, cached)
-                    } else {
-                        _status.value = UpdateStatus.Available(rel)
+                    saveCachedRelease(rel)
+                    _status.value = resolveAvailableOrReady(rel)
+                } else {
+                    clearCachedRelease()
+                    if (!silent) {
+                        _status.value = UpdateStatus.UpToDate(BuildConfig.VERSION_NAME, System.currentTimeMillis())
+                    } else if (_status.value is UpdateStatus.Available || _status.value is UpdateStatus.ReadyToInstall) {
+                        _status.value = UpdateStatus.Idle
                     }
-                } else if (!silent) {
-                    _status.value = UpdateStatus.UpToDate(BuildConfig.VERSION_NAME, System.currentTimeMillis())
                 }
             } catch (_: CancellationException) {
                 // Ignore
@@ -121,6 +125,62 @@ class AppUpdater(
             }
         }
     }
+
+    private fun restoreCachedUpdate() {
+        val raw = prefs.getString(KEY_CACHED_RELEASE, null) ?: return
+        val rel = parseCachedRelease(raw)
+        if (rel != null && isNewerVersion(rel.versionName, BuildConfig.VERSION_NAME)) {
+            if (_status.value is UpdateStatus.Idle) {
+                _status.value = resolveAvailableOrReady(rel)
+            }
+        } else {
+            clearCachedRelease()
+        }
+    }
+
+    private fun resolveAvailableOrReady(rel: UpdateRelease): UpdateStatus {
+        val cached = rel.apkName?.let { File(updatesDir, safeFileName(it)) }
+        return if (cached != null && cached.exists() && cached.length() > 100_000L &&
+            (rel.apkSizeBytes <= 0L || cached.length() == rel.apkSizeBytes)
+        ) {
+            UpdateStatus.ReadyToInstall(rel, cached)
+        } else {
+            UpdateStatus.Available(rel)
+        }
+    }
+
+    private fun saveCachedRelease(rel: UpdateRelease) {
+        val obj = JSONObject()
+            .put("versionName", rel.versionName)
+            .put("tagName", rel.tagName)
+            .put("title", rel.title)
+            .put("notes", rel.notes)
+            .put("htmlUrl", rel.htmlUrl)
+            .put("apkName", rel.apkName ?: "")
+            .put("apkUrl", rel.apkUrl ?: "")
+            .put("apkSizeBytes", rel.apkSizeBytes)
+        prefs.edit().putString(KEY_CACHED_RELEASE, obj.toString()).apply()
+    }
+
+    private fun clearCachedRelease() {
+        prefs.edit().remove(KEY_CACHED_RELEASE).apply()
+    }
+
+    private fun parseCachedRelease(raw: String): UpdateRelease? = runCatching {
+        val o = JSONObject(raw)
+        val ver = o.optString("versionName", "").trim()
+        if (ver.isEmpty()) return null
+        UpdateRelease(
+            versionName = ver,
+            tagName = o.optString("tagName", "v$ver"),
+            title = o.optString("title", "FileSetu v$ver"),
+            notes = o.optString("notes", ""),
+            htmlUrl = o.optString("htmlUrl", RELEASES_PAGE_URL).ifBlank { RELEASES_PAGE_URL },
+            apkName = o.optString("apkName", "").ifBlank { null },
+            apkUrl = o.optString("apkUrl", "").ifBlank { null },
+            apkSizeBytes = o.optLong("apkSizeBytes", 0L),
+        )
+    }.getOrNull()
 
     fun downloadUpdate(release: UpdateRelease) {
         val url = release.apkUrl
@@ -319,6 +379,11 @@ class AppUpdater(
     companion object {
         const val LATEST_RELEASE_API = "https://api.github.com/repos/Aurobindoji/FileSetu/releases/latest"
         const val RELEASES_PAGE_URL = "https://github.com/Aurobindoji/FileSetu/releases"
+        private const val KEY_LAST_CHECK_DAY = "upd_last_check_day"
+        private const val KEY_CACHED_RELEASE = "upd_cached_release"
+
+        fun shouldRunDailyCheck(lastCheckDay: String, todayDay: String): Boolean =
+            lastCheckDay != todayDay
 
         fun isNewerVersion(remote: String, local: String): Boolean {
             val r = parseVersionParts(remote)
