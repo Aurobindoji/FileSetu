@@ -694,47 +694,72 @@ private fun ServerStatusCard(
             } else {
                 endpoints.forEach { ep ->
                     val url = ep.url(state.port)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    val badgeLabel = when (ep.kind) {
+                        EndpointKind.HOTSPOT -> tr("हॉटस्पॉट", "Hotspot")
+                        EndpointKind.USB -> "USB"
+                        EndpointKind.WIFI -> "Wi-Fi"
+                        EndpointKind.OTHER -> "LAN"
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = fs.accentContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, fs.accentBorder.copy(alpha = 0.6f)),
                     ) {
-                        val badgeLabel = when (ep.kind) {
-                            EndpointKind.HOTSPOT -> tr("हॉटस्पॉट", "Hotspot")
-                            EndpointKind.USB -> "USB"
-                            EndpointKind.WIFI -> "Wi-Fi"
-                            EndpointKind.OTHER -> "LAN"
-                        }
-                        MorpheBadge(
-                            text = badgeLabel,
-                            textColor = fs.accent,
-                            bgColor = fs.accentContainer,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    MorpheBadge(
+                                        text = badgeLabel,
+                                        textColor = fs.accent,
+                                        bgColor = fs.accentContainer,
+                                    )
+                                    Text(
+                                        text = ep.iface,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = fs.textMuted,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onCopyUrl(url) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    border = BorderStroke(1.dp, fs.accentBorder),
+                                ) {
+                                    Text(
+                                        tr("कॉपी", "Copy"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = fs.accent,
+                                    )
+                                }
+                            }
                             SelectionContainer {
                                 Text(
                                     text = url,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    fontSize = 18.sp,
+                                    lineHeight = 24.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
                                     color = fs.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    softWrap = true,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                            Text(
-                                text = ep.iface,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = fs.textMuted,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { onCopyUrl(url) },
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            border = BorderStroke(1.dp, fs.accentBorder),
-                        ) {
-                            Text(tr("कॉपी", "Copy"), style = MaterialTheme.typography.labelMedium, color = fs.accent)
                         }
                     }
                 }

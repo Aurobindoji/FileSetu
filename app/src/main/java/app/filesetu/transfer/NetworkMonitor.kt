@@ -1,11 +1,15 @@
 package app.filesetu.transfer
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,13 +18,13 @@ import java.net.NetworkInterface
 
 /**
  * Reactive local IPv4 interface monitor using ConnectivityManager.NetworkCallback
- * instead of a 3-second UI polling loop.
+ * plus Hotspot/Tether state broadcasts so Wi-Fi and Pixel/Android Hotspot IPs update immediately.
  */
 class NetworkMonitor(private val ctx: Context) {
+    private val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
     private val _endpoints = MutableStateFlow(scanEndpoints())
     val endpoints: StateFlow<List<NetEndpoint>> = _endpoints.asStateFlow()
-
-    private val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = refresh()
@@ -29,12 +33,25 @@ class NetworkMonitor(private val ctx: Context) {
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = refresh()
     }
 
+    private val tetherReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refresh()
+        }
+    }
+
     init {
         runCatching {
             val req = NetworkRequest.Builder()
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build()
             cm?.registerNetworkCallback(req, callback)
+        }
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction("android.net.wifi.WIFI_AP_STATE_CHANGED")
+                addAction("android.net.conn.TETHER_STATE_CHANGED")
+            }
+            ContextCompat.registerReceiver(ctx, tetherReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
         }
     }
 
@@ -46,6 +63,7 @@ class NetworkMonitor(private val ctx: Context) {
     }
 
     fun scanEndpoints(): List<NetEndpoint> {
+        val wifiClientHosts = collectWifiClientIpv4s()
         val result = mutableListOf<NetEndpoint>()
         val seen = mutableSetOf<String>()
         runCatching {
@@ -63,7 +81,7 @@ class NetworkMonitor(private val ctx: Context) {
                     val host = addr.hostAddress ?: continue
                     if (!addr.isSiteLocalAddress) continue
                     if (!seen.add(host)) continue
-                    val kind = classifyInterface(name, host)
+                    val kind = classifyInterface(name, host, wifiClientHosts)
                     result += NetEndpoint(host = host, iface = ni.name, kind = kind)
                 }
             }
@@ -71,7 +89,31 @@ class NetworkMonitor(private val ctx: Context) {
         return result.sortedWith(compareBy<NetEndpoint> { it.kind.ordinal }.thenBy { it.host })
     }
 
-    private fun classifyInterface(lowerName: String, host: String): EndpointKind = when {
+    private fun collectWifiClientIpv4s(): Set<String> {
+        val manager = cm ?: return emptySet()
+        val hosts = mutableSetOf<String>()
+        runCatching {
+            @Suppress("DEPRECATION")
+            for (net in manager.allNetworks) {
+                val caps = manager.getNetworkCapabilities(net) ?: continue
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
+                val lp = manager.getLinkProperties(net) ?: continue
+                for (la in lp.linkAddresses) {
+                    val addr = la.address
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        addr.hostAddress?.let { hosts += it }
+                    }
+                }
+            }
+        }
+        return hosts
+    }
+
+    private fun classifyInterface(
+        lowerName: String,
+        host: String,
+        wifiClientHosts: Set<String>,
+    ): EndpointKind = when {
         lowerName.startsWith("ap") ||
             lowerName.startsWith("softap") ||
             lowerName.startsWith("swlan") ||
@@ -82,7 +124,12 @@ class NetworkMonitor(private val ctx: Context) {
             lowerName.startsWith("usb") ||
             lowerName.startsWith("ncm") ||
             lowerName.startsWith("eth") -> EndpointKind.USB
-        lowerName.startsWith("wlan") || lowerName.startsWith("wifi") -> EndpointKind.WIFI
+        lowerName.startsWith("wlan") || lowerName.startsWith("wifi") -> {
+            // On Pixel / Android 13-16, Hotspot runs on wlan1/wlan2 (or wlan0 when not a Wi-Fi client)
+            if (host in wifiClientHosts) EndpointKind.WIFI
+            else if (lowerName != "wlan0" || cm != null) EndpointKind.HOTSPOT
+            else EndpointKind.WIFI
+        }
         else -> EndpointKind.OTHER
     }
 }
