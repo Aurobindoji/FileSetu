@@ -346,6 +346,12 @@ class TransferRepository(
         emitSse("state")
     }
 
+    fun clearNotes() {
+        touchActivity()
+        _state.update { it.copy(notes = emptyList()) }
+        emitSse("state")
+    }
+
     // ---- History Persistence (Compatible with existing "history" SharedPreferences JSON) ----
 
     private fun loadHistory(): List<InFile> {

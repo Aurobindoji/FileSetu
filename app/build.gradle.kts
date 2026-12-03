@@ -19,8 +19,8 @@ android {
         applicationId = "app.filesetu"
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "1.0.9"
+        versionCode = 33
+        versionName = "1.0.10"
     }
 
     signingConfigs {

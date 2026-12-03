@@ -17,6 +17,7 @@
       reconnecting: "● पुनः जुड़ रहा है...",
       sendTitle: "⬆ मोबाइल को भेजें",
       clearDone: "पूर्ण साफ़ करें",
+      clearList: "साफ़ करें",
       dropMain: "फ़ाइलें यहाँ खींचकर छोड़ें",
       dropSub: "या यहाँ क्लिक करके चुनें (एक साथ कई फ़ाइलें)",
       fromPhoneTitle: "⬇ मोबाइल से लें",
@@ -89,6 +90,7 @@
       reconnecting: "● Reconnecting...",
       sendTitle: "⬆ Send to Phone",
       clearDone: "Clear done",
+      clearList: "Clear",
       dropMain: "Drag & drop files here",
       dropSub: "Or click to pick one or more files",
       fromPhoneTitle: "⬇ From Phone",
@@ -443,6 +445,9 @@
   function renderState(s) {
     renderOutboxInPlace(s.outbox || []);
     $("#zip").classList.toggle("hidden", (s.outbox || []).length < 2);
+    $("#clearOutboxBtn").classList.toggle("hidden", (s.outbox || []).length === 0);
+    $("#clearReceivedBtn").classList.toggle("hidden", (s.received || []).length === 0);
+    $("#clearNotesBtn").classList.toggle("hidden", (s.notes || []).length === 0);
 
     // Live incoming upload indicator
     if (s.incoming) {
@@ -634,6 +639,19 @@
     const btn = e.target.closest("[data-dl]");
     if (btn) downloadOutboxFile(btn.dataset.dl);
   });
+
+  $("#clearOutboxBtn").onclick = async () => {
+    const r = await fetch("/api/outbox", { method: "DELETE" }).catch(() => null);
+    if (r && r.status === 401) showLogin(T("pinAgain"));
+  };
+  $("#clearReceivedBtn").onclick = async () => {
+    const r = await fetch("/api/received", { method: "DELETE" }).catch(() => null);
+    if (r && r.status === 401) showLogin(T("pinAgain"));
+  };
+  $("#clearNotesBtn").onclick = async () => {
+    const r = await fetch("/api/text", { method: "DELETE" }).catch(() => null);
+    if (r && r.status === 401) showLogin(T("pinAgain"));
+  };
 
   // ---- Notes Interactions ----
   $("#notes").addEventListener("click", async e => {

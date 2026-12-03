@@ -437,11 +437,30 @@ fun TransferScreen(
         // 5. Two-way Text / Link Notes
         item(key = "notes_section") {
             MorpheCard(padding = PaddingValues(14.dp)) {
-                Text(
-                    text = tr("टेक्स्ट / लिंक (दोनों तरफ़)", "Text / Link (both ways)"),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = fs.textPrimary,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (state.notes.isNotEmpty()) {
+                            tr("टेक्स्ट / लिंक (दोनों तरफ़) (${state.notes.size})", "Text / Link (both ways) (${state.notes.size})")
+                        } else {
+                            tr("टेक्स्ट / लिंक (दोनों तरफ़)", "Text / Link (both ways)")
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = fs.textPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.notes.isNotEmpty()) {
+                        TextButton(
+                            onClick = { AppContainer.transfer.clearNotes() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text(tr("साफ़ करें", "Clear"), color = fs.accent)
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),

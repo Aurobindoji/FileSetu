@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FileSetu</title>
-  <link rel="stylesheet" href="/web/styles.css?v=1.0.3">
+  <link rel="stylesheet" href="/web/styles.css?v=1.0.10">
 </head>
 <body>
   <header class="topbar">
@@ -67,11 +67,17 @@
       <section class="card">
         <div class="card-head">
           <h3 data-t="fromPhoneTitle">⬇ मोबाइल से लें</h3>
-          <a id="zip" class="btn small ghost hidden" href="/api/zip" data-t="dlZip">सभी ZIP में</a>
+          <div class="row-actions">
+            <a id="zip" class="btn small ghost hidden" href="/api/zip" data-t="dlZip">सभी ZIP में</a>
+            <button id="clearOutboxBtn" class="btn small ghost hidden" type="button" data-t="clearList">साफ़ करें</button>
+          </div>
         </div>
         <div id="outbox" class="list"></div>
 
-        <h3 class="sub-head" data-t="receivedTitle">मोबाइल को भेजी जा चुकी</h3>
+        <div class="card-head sub-head">
+          <h3 data-t="receivedTitle">मोबाइल को भेजी जा चुकी</h3>
+          <button id="clearReceivedBtn" class="btn small ghost hidden" type="button" data-t="clearList">साफ़ करें</button>
+        </div>
         <div id="liveIncoming"></div>
         <div id="received" class="list"></div>
       </section>
@@ -79,7 +85,10 @@
 
     <!-- Two-way Text / Link Notes -->
     <section class="card">
-      <h3 data-t="notesTitle">टेक्स्ट / लिंक (दोनों तरफ़)</h3>
+      <div class="card-head">
+        <h3 data-t="notesTitle">टेक्स्ट / लिंक (दोनों तरफ़)</h3>
+        <button id="clearNotesBtn" class="btn small ghost hidden" type="button" data-t="clearList">साफ़ करें</button>
+      </div>
       <textarea id="txt" rows="3" data-tp="notePlaceholder"></textarea>
       <div class="note-bar">
         <button id="sendTxt" class="btn" type="button" data-t="sendToPhone">मोबाइल को भेजें</button>
@@ -118,6 +127,6 @@
     <img id="modalImg" src="" alt="Preview">
   </div>
 
-  <script src="/web/app.js?v=1.0.3"></script>
+  <script src="/web/app.js?v=1.0.10"></script>
 </body>
 </html>

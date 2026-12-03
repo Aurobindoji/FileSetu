@@ -343,6 +343,26 @@ class TransferServer(
                     call.respond(HttpStatusCode.OK)
                 }
 
+                delete("/api/outbox") {
+                    if (!call.isAuthed()) return@delete call.respond(HttpStatusCode.Unauthorized)
+                    transferRepo.touchActivity()
+                    transferRepo.clearOutbox()
+                    call.respond(HttpStatusCode.OK)
+                }
+
+                delete("/api/received") {
+                    if (!call.isAuthed()) return@delete call.respond(HttpStatusCode.Unauthorized)
+                    transferRepo.touchActivity()
+                    transferRepo.clearReceived()
+                    call.respond(HttpStatusCode.OK)
+                }
+
+                delete("/api/text") {
+                    if (!call.isAuthed()) return@delete call.respond(HttpStatusCode.Unauthorized)
+                    transferRepo.clearNotes()
+                    call.respond(HttpStatusCode.OK)
+                }
+
                 delete("/api/text/{id}") {
                     if (!call.isAuthed()) return@delete call.respond(HttpStatusCode.Unauthorized)
                     val id = call.parameters["id"] ?: return@delete call.respond(HttpStatusCode.BadRequest)
