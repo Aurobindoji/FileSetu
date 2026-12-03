@@ -1,0 +1,476 @@
+package app.filesetu.ui.settings
+
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.filesetu.BuildConfig
+import app.filesetu.TransferService
+import app.filesetu.core.AppContainer
+import app.filesetu.core.AppLang
+import app.filesetu.core.AppSettings
+import app.filesetu.core.BgStyle
+import app.filesetu.core.ThemeMode
+import app.filesetu.core.tr
+import app.filesetu.theme.BgStyleIcon
+import app.filesetu.theme.LocalFsColors
+import app.filesetu.theme.MorpheCard
+import app.filesetu.theme.MorphePillButton
+import app.filesetu.theme.MorpheSwitchCard
+
+@Composable
+fun SettingsOverlay(
+    settings: AppSettings,
+    isBatteryOptimized: Boolean,
+    onOpenBatterySettings: () -> Unit,
+    onClose: () -> Unit,
+) {
+    var showBgPicker by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler {
+        if (showBgPicker) showBgPicker = false else onClose()
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color.Transparent,
+    ) {
+        AnimatedContent(
+            targetState = showBgPicker,
+            label = "settingsPage",
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) { pickerOpen ->
+            if (pickerOpen) {
+                BackgroundPickerPage(
+                    settings = settings,
+                    onBack = { showBgPicker = false },
+                )
+            } else {
+                MainSettingsPage(
+                    settings = settings,
+                    isBatteryOptimized = isBatteryOptimized,
+                    onOpenBgPicker = { showBgPicker = true },
+                    onOpenBatterySettings = onOpenBatterySettings,
+                    onClose = onClose,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainSettingsPage(
+    settings: AppSettings,
+    isBatteryOptimized: Boolean,
+    onOpenBgPicker: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val fs = LocalFsColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = tr("सेटिंग्स", "Settings"),
+            style = MaterialTheme.typography.headlineMedium,
+            color = fs.textPrimary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        )
+        Text(
+            text = tr("थीम, बैकग्राउंड एनिमेशन, सुरक्षा और भाषा", "Theme, background animation, privacy & language"),
+            style = MaterialTheme.typography.bodySmall,
+            color = fs.textMuted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        // Background Animation shortcut card
+        MorpheCard(onClick = onOpenBgPicker) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                BgStyleIcon(style = settings.bgStyle, tint = fs.accent, size = 28.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr("बैकग्राउंड एनिमेशन", "Background animation"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = fs.textPrimary,
+                    )
+                    Text(
+                        text = tr(settings.bgStyle.labelHi, settings.bgStyle.labelEn) +
+                            if (settings.bgParallax) " · Parallax" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = fs.accent,
+                    )
+                }
+                Text("›", style = MaterialTheme.typography.headlineMedium, color = fs.textMuted)
+            }
+        }
+
+        // Theme Mode (System / Light / Dark)
+        MorpheCard {
+            Text(
+                text = tr("थीम मोड", "Theme mode"),
+                style = MaterialTheme.typography.titleSmall,
+                color = fs.textPrimary,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MorphePillButton(
+                    text = tr("सिस्टम", "System"),
+                    selected = settings.themeMode == ThemeMode.SYSTEM,
+                    onClick = { AppContainer.settings.setThemeMode(ThemeMode.SYSTEM) },
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp,
+                )
+                MorphePillButton(
+                    text = tr("लाइट", "Light"),
+                    selected = settings.themeMode == ThemeMode.LIGHT,
+                    onClick = { AppContainer.settings.setThemeMode(ThemeMode.LIGHT) },
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp,
+                )
+                MorphePillButton(
+                    text = tr("डार्क", "Dark"),
+                    selected = settings.themeMode == ThemeMode.DARK,
+                    onClick = { AppContainer.settings.setThemeMode(ThemeMode.DARK) },
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp,
+                )
+            }
+        }
+
+        // Material You Dynamic Color (Android 12+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MorpheSwitchCard(
+                title = tr("Material You रंग", "Material You colors"),
+                subtitle = tr(
+                    "फ़ोन के वॉलपेपर से रंग ऑटो-मैच करें",
+                    "Match colors automatically with your wallpaper",
+                ),
+                checked = settings.dynamicColor,
+                onCheckedChange = { AppContainer.settings.setDynamicColor(it) },
+            )
+        }
+
+        // Pure Black AMOLED
+        MorpheSwitchCard(
+            title = tr("प्योर ब्लैक (AMOLED)", "Pure Black (AMOLED)"),
+            subtitle = tr(
+                "डार्क मोड में गहरा काला बैकग्राउंड",
+                "Deep OLED black canvas in dark mode",
+            ),
+            checked = settings.pureBlack,
+            onCheckedChange = { AppContainer.settings.setPureBlack(it) },
+        )
+
+        // Language
+        MorpheCard {
+            Text(
+                text = tr("भाषा / Language", "Language / भाषा"),
+                style = MaterialTheme.typography.titleSmall,
+                color = fs.textPrimary,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MorphePillButton(
+                    text = "हिंदी",
+                    selected = settings.lang == AppLang.HI,
+                    onClick = { AppContainer.settings.setLang(AppLang.HI) },
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp,
+                )
+                MorphePillButton(
+                    text = "English",
+                    selected = settings.lang == AppLang.EN,
+                    onClick = { AppContainer.settings.setLang(AppLang.EN) },
+                    modifier = Modifier.weight(1f),
+                    height = 42.dp,
+                )
+            }
+        }
+
+        // PC Privacy & Receive Approval
+        MorpheSwitchCard(
+            title = tr("PC ब्राउज़र पर MB रजिस्टर दिखाएँ", "Show MB Register on PC browser"),
+            subtitle = tr(
+                "बंद करने पर PC ब्राउज़र से MB विवरण और रिपोर्ट पूरी तरह छिप जाएँगे",
+                "When off, MB details & reports are completely hidden from PC browser",
+            ),
+            checked = settings.showMbOnPc,
+            onCheckedChange = {
+                AppContainer.settings.setShowMbOnPc(it)
+                AppContainer.transfer.emitSse("state")
+            },
+        )
+
+        MorpheSwitchCard(
+            title = tr("PC से फ़ाइल आने पर अनुमति पूछें", "Ask Accept / Reject from PC"),
+            subtitle = tr(
+                "चालू होने पर आपकी अनुमति के बिना कोई फ़ाइल मोबाइल में सेव नहीं होगी",
+                "When on, files from PC wait for your Accept before saving",
+            ),
+            checked = settings.askBeforeReceiving,
+            onCheckedChange = {
+                AppContainer.settings.setAskBeforeReceiving(it)
+                AppContainer.transfer.emitSse("state")
+            },
+        )
+
+        // Battery Status & Alert Restore
+        MorpheCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tr("बैटरी ऑप्टिमाइज़ेशन", "Battery optimization"),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = fs.textPrimary,
+                    )
+                    Text(
+                        text = if (isBatteryOptimized) {
+                            tr("चालू है (बड़ी फ़ाइलें रुक सकती हैं)", "Restricted (may pause big transfers)")
+                        } else {
+                            tr("✓ अनरिस्ट्रिक्टेड — बैकग्राउंड ट्रांसफ़र सुरक्षित", "✓ Unrestricted — safe for big transfers")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isBatteryOptimized) fs.warning else fs.success,
+                    )
+                }
+                TextButton(onClick = onOpenBatterySettings) {
+                    Text(tr("खोलें", "Open"), color = fs.accent)
+                }
+            }
+            if (settings.isBatteryAlertDismissed()) {
+                Spacer(Modifier.height(6.dp))
+                TextButton(
+                    onClick = { AppContainer.settings.resetBatteryAlert() },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        tr("बैटरी चेतावनी फिर से दिखाएँ", "Show battery warning again"),
+                        color = fs.accent,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+
+        // About Info Card
+        MorpheCard(padding = PaddingValues(14.dp)) {
+            Text(
+                text = "FileSetu v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.titleSmall,
+                color = fs.textPrimary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = tr(
+                    "फ़ाइल सेव स्थान: Download/FileSetu · ऑटो-स्टॉप: ${TransferService.IDLE_MINUTES} मिनट · रीयल-टाइम PC सिंक (SSE)",
+                    "Save folder: Download/FileSetu · Auto-stop: ${TransferService.IDLE_MINUTES} min · Real-time PC sync (SSE)",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = fs.textMuted,
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
+        OutlinedButton(
+            onClick = onClose,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, fs.cardBorder),
+        ) {
+            Text(tr("बंद करें", "Close"), color = fs.textPrimary)
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun BackgroundPickerPage(
+    settings: AppSettings,
+    onBack: () -> Unit,
+) {
+    val fs = LocalFsColors.current
+    val styles = BgStyle.entries
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = tr("बैकग्राउंड एनिमेशन", "Background animation"),
+            style = MaterialTheme.typography.headlineMedium,
+            color = fs.textPrimary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = tr(
+                "ऐप की स्क्रीन के पीछे चलने वाला एनिमेशन चुनें",
+                "The animation that plays behind the app's screens",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = fs.textMuted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(4.dp))
+
+        // 3x4 Morphe Grid
+        for (row in styles.chunked(3)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                for (st in row) {
+                    val selected = settings.bgStyle == st
+                    BgStyleTile(
+                        style = st,
+                        selected = selected,
+                        onClick = { AppContainer.settings.setBgStyle(st) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+        MorpheSwitchCard(
+            title = tr("पैरेलैक्स इफ़ेक्ट", "Parallax effect"),
+            subtitle = tr(
+                "फ़ोन झुकाने पर बैकग्राउंड हल्के से खिसकेगा (बैकग्राउंड में बैटरी-सेफ़)",
+                "Smooth background shifting when tilting the device",
+            ),
+            checked = settings.bgParallax,
+            onCheckedChange = { AppContainer.settings.setBgParallax(it) },
+        )
+
+        Spacer(Modifier.height(4.dp))
+        Button(
+            onClick = onBack,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(24.dp),
+        ) {
+            Text(tr("वापस", "Done"))
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun BgStyleTile(
+    style: BgStyle,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fs = LocalFsColors.current
+    val radius by animateDpAsState(
+        targetValue = if (selected) 26.dp else 14.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "bgTileRadius",
+    )
+    val bg by animateColorAsState(
+        targetValue = if (selected) fs.pillSelectedBg else fs.pillIdleBg,
+        label = "bgTileBg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) fs.pillSelectedBorder else fs.pillIdleBorder,
+        label = "bgTileBorder",
+    )
+    val shape = RoundedCornerShape(radius)
+
+    Surface(
+        modifier = modifier
+            .height(74.dp)
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = bg,
+        border = BorderStroke(if (selected) 1.6.dp else 1.dp, border),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            BgStyleIcon(
+                style = style,
+                tint = if (selected) fs.pillSelectedText else fs.accent,
+                size = 24.dp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = tr(style.labelHi, style.labelEn),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) fs.pillSelectedText else fs.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

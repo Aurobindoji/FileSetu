@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FileSetu</title>
+  <link rel="stylesheet" href="/web/styles.css?v=1.0.3">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">FileSetu</span>
+      <span id="device" class="device"></span>
+      <span id="connPill" class="conn-pill hidden"></span>
+    </div>
+    <div class="top-actions">
+      <button id="soundBtn" class="pill-btn" type="button" title="Toggle alert chime">🔔</button>
+      <button id="themeBtn" class="pill-btn" type="button"></button>
+      <button id="langBtn" class="pill-btn" type="button"></button>
+    </div>
+  </header>
+
+  <!-- PIN Login Screen -->
+  <section id="login" class="login-wrap">
+    <div class="card login-card">
+      <h2 data-t="loginTitle">फ़ोन पर दिख रहा 4-अंकीय PIN लिखें</h2>
+      <p class="sub" data-t="loginSub">FileSetu ऐप में दिख रहे 4 अंक यहाँ डालें</p>
+      <div class="pin-row">
+        <input id="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="0000">
+        <button id="go" class="btn" type="button" data-t="connect">जुड़ें</button>
+      </div>
+      <div id="loginMsg" class="err-msg"></div>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <main id="app" class="container hidden">
+    <!-- Animated Incoming File Alert Banner (Phone -> PC) -->
+    <div id="incomingBanner" class="incoming-banner hidden" role="alert">
+      <div class="incoming-icon">📥</div>
+      <div class="incoming-body">
+        <div id="incomingTitle" class="incoming-title"></div>
+        <div id="incomingFiles" class="incoming-files"></div>
+      </div>
+      <div class="incoming-actions">
+        <button id="incomingDlBtn" class="btn small" type="button"></button>
+        <button id="incomingDismiss" class="btn small ghost" type="button" aria-label="Dismiss">✕</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <!-- Left: Send to Phone -->
+      <section class="card">
+        <div class="card-head">
+          <h3 data-t="sendTitle">⬆ मोबाइल को भेजें</h3>
+          <button id="clearQueueBtn" class="btn small ghost hidden" type="button" data-t="clearDone">पूर्ण साफ़ करें</button>
+        </div>
+        <div id="drop" class="dropzone" tabindex="0">
+          <div class="drop-main" data-t="dropMain">फ़ाइलें यहाँ खींचकर छोड़ें</div>
+          <div class="sub" data-t="dropSub">या यहाँ क्लिक करके चुनें (एक साथ कई फ़ाइलें)</div>
+          <input id="picker" type="file" multiple hidden>
+        </div>
+        <div id="queue" class="list"></div>
+      </section>
+
+      <!-- Right: From Phone + Sent to Phone -->
+      <section class="card">
+        <div class="card-head">
+          <h3 data-t="fromPhoneTitle">⬇ मोबाइल से लें</h3>
+          <a id="zip" class="btn small ghost hidden" href="/api/zip" data-t="dlZip">सभी ZIP में</a>
+        </div>
+        <div id="outbox" class="list"></div>
+
+        <h3 class="sub-head" data-t="receivedTitle">मोबाइल को भेजी जा चुकी</h3>
+        <div id="liveIncoming"></div>
+        <div id="received" class="list"></div>
+      </section>
+    </div>
+
+    <!-- Two-way Text / Link Notes -->
+    <section class="card">
+      <h3 data-t="notesTitle">टेक्स्ट / लिंक (दोनों तरफ़)</h3>
+      <textarea id="txt" rows="3" data-tp="notePlaceholder"></textarea>
+      <div class="note-bar">
+        <button id="sendTxt" class="btn" type="button" data-t="sendToPhone">मोबाइल को भेजें</button>
+        <span class="sub" data-t="ctrlEnter">Ctrl+Enter से भी भेज सकते हैं</span>
+      </div>
+      <div id="notes" class="list"></div>
+    </section>
+
+    <!-- Measurement Book (MB) Register (Privacy Gated) -->
+    <section id="mbSection" class="card">
+      <div class="card-head wrap">
+        <h3 data-t="mbTitle">📒 माप-पुस्तिका (MB) लेन-देन रजिस्टर</h3>
+        <div class="mb-exports">
+          <a id="mbCsv" class="btn small ghost" href="/api/mb/csv">📊 Excel (CSV)</a>
+          <a id="mbPrint" class="btn small" href="/api/mb/report" target="_blank" rel="noopener">🖨 <span data-t="mbPrint">प्रिंट / PDF</span></a>
+          <a id="mbBackup" class="btn small ghost" href="/api/mb/backup.json">💾 JSON</a>
+        </div>
+      </div>
+
+      <div class="mb-toolbar">
+        <span id="mbStatIss" class="stat-pill warn"></span>
+        <span id="mbStatRet" class="stat-pill ok"></span>
+        <span id="mbStatTot" class="stat-pill info"></span>
+        <button id="mbFiltIss" class="btn small" type="button" data-t="mbGivenOnly">बाहर (मैंने दी)</button>
+        <button id="mbFiltAll" class="btn small ghost" type="button" data-t="mbAllHist">पूरा इतिहास</button>
+        <select id="mbPicker" class="mb-select"></select>
+        <input id="mbSearch" class="mb-search" type="search" data-tp="mbSearchPh">
+      </div>
+
+      <div id="mbBody" class="mb-table-wrap"></div>
+    </section>
+  </main>
+
+  <!-- Photo / Signature Zoom Modal -->
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <img id="modalImg" src="" alt="Preview">
+  </div>
+
+  <script src="/web/app.js?v=1.0.3"></script>
+</body>
+</html>

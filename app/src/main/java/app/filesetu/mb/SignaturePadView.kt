@@ -1,4 +1,4 @@
-package app.filesetu
+package app.filesetu.mb
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -11,40 +11,39 @@ import android.view.MotionEvent
 import android.view.View
 
 /**
- * Smooth touch signature pad that prevents parent scroll containers from intercepting drag gestures
- * and renders to a crisp white-background Bitmap for storage and PC viewing.
+ * Smooth quadratic-Bezier touch signature pad.
+ * Displays a dashed signing guide line on screen but omits it from the exported white-background PNG.
  */
 class SignaturePadView(context: Context) : View(context) {
-
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(13, 43, 107)
+    private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(18, 28, 56)
         style = Paint.Style.STROKE
-        strokeWidth = 6f * resources.displayMetrics.density / 2.5f
+        strokeWidth = 6.5f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-
     private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(208, 215, 226)
+        color = Color.argb(90, 120, 130, 145)
         style = Paint.Style.STROKE
-        strokeWidth = 2f
+        strokeWidth = 2.2f
         pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
     }
 
-    private val path = Path()
+    private val strokes = mutableListOf<Path>()
+    private var currentPath: Path? = null
     private var lastX = 0f
     private var lastY = 0f
-    private var hasInk = false
 
-    var onInkChanged: ((Boolean) -> Unit)? = null
+    var onSignedChanged: ((Boolean) -> Unit)? = null
 
-    fun hasSignature(): Boolean = hasInk
+    val hasSignature: Boolean get() = strokes.isNotEmpty()
 
-    fun clear() {
-        path.reset()
-        hasInk = false
-        onInkChanged?.invoke(false)
-        invalidate()
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(Color.WHITE)
+        val guideY = height * 0.76f
+        canvas.drawLine(width * 0.06f, guideY, width * 0.94f, guideY, guidePaint)
+        for (p in strokes) canvas.drawPath(p, inkPaint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -53,30 +52,29 @@ class SignaturePadView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                path.moveTo(x, y)
-                // Draw tiny line so a single dot still registers
-                path.lineTo(x + 0.5f, y + 0.5f)
+                val p = Path().apply {
+                    moveTo(x, y)
+                    lineTo(x + 0.1f, y + 0.1f)
+                }
+                strokes += p
+                currentPath = p
                 lastX = x
                 lastY = y
-                if (!hasInk) {
-                    hasInk = true
-                    onInkChanged?.invoke(true)
-                }
+                onSignedChanged?.invoke(true)
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val midX = (lastX + x) / 2f
-                val midY = (lastY + y) / 2f
-                path.quadTo(lastX, lastY, midX, midY)
+                currentPath?.quadTo(lastX, lastY, (lastX + x) / 2f, (lastY + y) / 2f)
                 lastX = x
                 lastY = y
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                currentPath?.lineTo(x, y)
+                currentPath = null
                 parent?.requestDisallowInterceptTouchEvent(false)
-                path.lineTo(x, y)
                 invalidate()
                 return true
             }
@@ -84,21 +82,19 @@ class SignaturePadView(context: Context) : View(context) {
         return super.onTouchEvent(event)
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        canvas.drawColor(Color.WHITE)
-        val lineY = height * 0.78f
-        canvas.drawLine(24f, lineY, width - 24f, lineY, guidePaint)
-        canvas.drawPath(path, strokePaint)
+    fun clear() {
+        strokes.clear()
+        currentPath = null
+        onSignedChanged?.invoke(false)
+        invalidate()
     }
 
-    /** Exports the signature onto a clean white Bitmap (without the dashed guide line). */
     fun exportBitmap(): Bitmap? {
-        if (!hasInk || width <= 0 || height <= 0) return null
+        if (!hasSignature || width <= 0 || height <= 0) return null
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(Color.WHITE)
-        c.drawPath(path, strokePaint)
+        for (p in strokes) c.drawPath(p, inkPaint)
         return bmp
     }
 }

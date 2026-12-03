@@ -3,4 +3,6 @@
     <external-path name="downloads" path="Download/" />
     <files-path name="mb_files" path="mb/" />
     <cache-path name="shared_cache" path="shared_outbox/" />
+    <cache-path name="mb_camera" path="mb_camera/" />
+    <cache-path name="exports" path="exports/" />
 </paths>
