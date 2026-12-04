@@ -1,6 +1,7 @@
 package app.filesetu.ui.settings
 
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -156,6 +158,8 @@ private fun MainSettingsPage(
     onClose: () -> Unit,
 ) {
     val fs = LocalFsColors.current
+    val ctx = LocalContext.current
+    val lang = LocalLang.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -367,6 +371,30 @@ private fun MainSettingsPage(
             onCheckedChange = {
                 AppContainer.settings.setAskBeforeReceiving(it)
                 AppContainer.transfer.emitSse("state")
+            },
+        )
+
+        MorpheSwitchCard(
+            title = tr("🔒 HTTPS (एन्क्रिप्टेड ट्रांसफ़र)", "🔒 HTTPS (Encrypted Transfer)"),
+            subtitle = tr(
+                "चालू होने पर फ़ाइल, PIN और MB डेटा TLS से एन्क्रिप्ट होंगे (ब्राउज़र में पहली बार Advanced → Proceed दबाएँ)",
+                "Encrypts files, PIN & MB data over TLS (first time in browser click Advanced → Proceed)",
+            ),
+            checked = settings.useHttps,
+            onCheckedChange = { enabled ->
+                AppContainer.settings.setUseHttps(enabled)
+                if (AppContainer.transfer.state.value.running) {
+                    TransferService.restart(ctx)
+                    Toast.makeText(
+                        ctx,
+                        trFor(
+                            lang,
+                            if (enabled) "🔒 HTTPS चालू — सर्वर पुनः शुरू हो रहा है" else "HTTP मोड — सर्वर पुनः शुरू हो रहा है",
+                            if (enabled) "🔒 HTTPS enabled — restarting server" else "HTTP mode — restarting server",
+                        ),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
             },
         )
 

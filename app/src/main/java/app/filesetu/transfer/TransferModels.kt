@@ -10,7 +10,8 @@ data class NetEndpoint(
     val iface: String,
     val kind: EndpointKind,
 ) {
-    fun url(port: Int): String = "http://$host:$port"
+    fun url(port: Int, https: Boolean = false): String =
+        "${if (https) "https" else "http"}://$host:$port"
 }
 
 data class OutFile(
@@ -62,6 +63,7 @@ data class PendingUpload(
 data class TransferUiState(
     val running: Boolean = false,
     val port: Int = 8080,
+    val https: Boolean = false,
     val pin: String = "",
     val statusLine: String = "",
     val stagingCount: Int = 0,

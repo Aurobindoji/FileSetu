@@ -14,6 +14,8 @@ import app.filesetu.mb.MbStats
 import app.filesetu.mb.PersonProfile
 import app.filesetu.transfer.EndpointKind
 import app.filesetu.transfer.FileStorage
+import app.filesetu.transfer.HttpsTunnelServer
+import app.filesetu.transfer.LocalTls
 import app.filesetu.transfer.NetEndpoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +23,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.URL
+import java.security.KeyStore
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
 
 /**
  * Comprehensive mock-data test suite verifying all FileSetu core, MB Register,
@@ -184,13 +193,73 @@ class FileSetuMockAuditTest {
         assertEquals("report_1.pdf", FileStorage.safeName("../../report:1.pdf"))
         val ep = NetEndpoint("10.185.195.51", "wlan1", EndpointKind.HOTSPOT)
         assertEquals("http://10.185.195.51:8080", ep.url(8080))
+        assertEquals("https://10.185.195.51:8443", ep.url(8443, https = true))
 
         val settings = AppSettings()
+        assertFalse(settings.useHttps)
         assertTrue(settings.shouldShowBatteryAlert(isBatteryOptimized = true))
         assertFalse(settings.shouldShowBatteryAlert(isBatteryOptimized = false))
         assertFalse(settings.copy(batteryAlertHiddenForever = true).shouldShowBatteryAlert(true))
         assertFalse(settings.copy(batteryAlertHiddenDay = Formatters.todayKey()).shouldShowBatteryAlert(true))
         assertNotNull(stFindHelper(buildMockMbState(), "8l"))
+    }
+
+    @Test
+    fun localTlsSelfSignedCert_andHttpsTunnel_serveRealHttpsTraffic() {
+        val tls = LocalTls.createSelfSignedTls(listOf("10.185.195.51", "192.168.43.1"))
+        val cert = tls.certificate
+        assertEquals(3, cert.version)
+        cert.verify(tls.keyPair.public)
+        val sans = cert.subjectAlternativeNames?.map { it[1].toString() }.orEmpty()
+        assertTrue("SAN must contain 127.0.0.1", "127.0.0.1" in sans)
+        assertTrue("SAN must contain Hotspot IP", "10.185.195.51" in sans)
+        assertTrue("SAN must contain localhost", "localhost" in sans)
+
+        // Spin up a tiny loopback HTTP/1.1 mock backend + HttpsTunnelServer
+        val backend = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        val publicPort = ServerSocket(0).use { it.localPort }
+        val backendThread = Thread {
+            runCatching {
+                backend.accept().use { s ->
+                    val reader = s.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val body = "FileSetu-TLS-OK"
+                    val resp = "HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                    s.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                    s.getOutputStream().flush()
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        val tunnel = HttpsTunnelServer(publicPort, backend.localPort, tls.sslContext)
+        tunnel.start()
+        try {
+            val trustKs = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+                load(null, null)
+                setCertificateEntry("filesetu", cert)
+            }
+            val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+                init(trustKs)
+            }
+            val clientCtx = SSLContext.getInstance("TLS").apply { init(null, tmf.trustManagers, null) }
+
+            val conn = (URL("https://127.0.0.1:$publicPort/ping").openConnection() as HttpsURLConnection).apply {
+                sslSocketFactory = clientCtx.socketFactory
+                connectTimeout = 5_000
+                readTimeout = 5_000
+            }
+            assertEquals(200, conn.responseCode)
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            assertEquals("FileSetu-TLS-OK", body)
+            conn.disconnect()
+        } finally {
+            tunnel.stop()
+            runCatching { backend.close() }
+            runCatching { backendThread.join(1000) }
+        }
     }
 
     private fun stFindHelper(st: MbState, mb: String): MbBook? = st.findBook(mb)

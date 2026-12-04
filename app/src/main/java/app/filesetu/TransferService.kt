@@ -10,6 +10,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import app.filesetu.core.AppContainer
+import app.filesetu.transfer.HttpsTunnelServer
+import app.filesetu.transfer.LocalTls
 import app.filesetu.transfer.Notifier
 import app.filesetu.transfer.TransferServer
 import io.ktor.server.engine.EmbeddedServer
@@ -24,6 +26,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.net.InetAddress
 import java.net.ServerSocket
 
 class TransferService : Service() {
@@ -32,6 +35,8 @@ class TransferService : Service() {
 
     @Volatile
     private var server: EmbeddedServer<*, *>? = null
+    @Volatile
+    private var tlsTunnel: HttpsTunnelServer? = null
     private var idleJob: Job? = null
     private var notifJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -51,6 +56,17 @@ class TransferService : Service() {
                     stopServerInternal()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_RESTART -> {
+                val wantHttps = AppContainer.settings.current.useHttps
+                val initialPin = AppContainer.transfer.state.value.pin.ifBlank { "...." }
+                val initialUrl = firstUrl(AppContainer.transfer.state.value.port, wantHttps)
+                goForeground(initialPin, initialUrl)
+                serviceScope.launch {
+                    stopServerInternal()
+                    startServerInternal()
                 }
                 return START_NOT_STICKY
             }
@@ -75,8 +91,9 @@ class TransferService : Service() {
         }
 
         // Start foreground immediately on main thread (Android 12+ requirement)
+        val wantHttps = AppContainer.settings.current.useHttps
         val initialPin = AppContainer.transfer.state.value.pin.ifBlank { "...." }
-        val initialUrl = firstUrl(AppContainer.transfer.state.value.port)
+        val initialUrl = firstUrl(AppContainer.transfer.state.value.port, wantHttps)
         goForeground(initialPin, initialUrl)
 
         serviceScope.launch {
@@ -96,10 +113,13 @@ class TransferService : Service() {
     override fun onDestroy() {
         val srv = server
         server = null
+        val tun = tlsTunnel
+        tlsTunnel = null
         idleJob?.cancel()
         notifJob?.cancel()
         releaseLocks()
         AppContainer.transfer.onServerStopped()
+        runCatching { tun?.stop() }
         if (srv != null) {
             Thread { runCatching { srv.stop(300, 1000) } }.start()
         }
@@ -112,8 +132,10 @@ class TransferService : Service() {
 
         acquireLocks()
         AppContainer.network.refresh()
-        val port = pickFreePort()
-        AppContainer.transfer.onServerStarted(port)
+        val useHttps = AppContainer.settings.current.useHttps
+        val publicPort = pickFreePort(if (useHttps) PREFERRED_HTTPS_PORTS else PREFERRED_PORTS)
+        val bindHost = if (useHttps) "127.0.0.1" else "0.0.0.0"
+        val ktorPort = if (useHttps) pickFreeLoopbackPort() else publicPort
 
         val engine = TransferServer(
             ctx = applicationContext,
@@ -121,12 +143,26 @@ class TransferService : Service() {
             transferRepo = AppContainer.transfer,
             mbRepo = AppContainer.mb,
             idleMinutes = IDLE_MINUTES,
-        ).start(port)
+        ).start(port = ktorPort, host = bindHost, secureCookie = useHttps)
 
         try {
             engine.start(wait = false)
+            if (useHttps) {
+                val ips = AppContainer.network.endpoints.value.map { it.host }
+                val tls = LocalTls.createSelfSignedTls(ips)
+                val tun = HttpsTunnelServer(
+                    publicPort = publicPort,
+                    internalPort = ktorPort,
+                    sslContext = tls.sslContext,
+                )
+                tun.start()
+                tlsTunnel = tun
+            }
             server = engine
+            AppContainer.transfer.onServerStarted(publicPort, https = useHttps)
         } catch (_: Throwable) {
+            runCatching { tlsTunnel?.stop() }
+            tlsTunnel = null
             runCatching { engine.stop(200, 500) }
             AppContainer.transfer.onServerStopped()
             releaseLocks()
@@ -136,7 +172,7 @@ class TransferService : Service() {
         }
 
         val pin = AppContainer.transfer.state.value.pin
-        Notifier.updateOngoing(this, pin, firstUrl(port), AppContainer.settings.current.lang)
+        Notifier.updateOngoing(this, pin, firstUrl(publicPort, useHttps), AppContainer.settings.current.lang)
 
         // Keep ongoing notification live-updated when network interface or language changes
         notifJob?.cancel()
@@ -145,7 +181,7 @@ class TransferService : Service() {
                 AppContainer.network.endpoints,
                 AppContainer.settings.settings,
             ) { endpoints, cfg ->
-                val url = endpoints.firstOrNull()?.url(port) ?: ""
+                val url = endpoints.firstOrNull()?.url(publicPort, useHttps) ?: ""
                 url to cfg.lang
             }.collect { (url, lang) ->
                 if (server != null) {
@@ -178,6 +214,9 @@ class TransferService : Service() {
         idleJob = null
         notifJob?.cancel()
         notifJob = null
+        val tun = tlsTunnel
+        tlsTunnel = null
+        runCatching { tun?.stop() }
         val srv = server
         server = null
         if (srv != null) {
@@ -196,15 +235,18 @@ class TransferService : Service() {
         }
     }
 
-    private fun firstUrl(port: Int): String =
-        AppContainer.network.endpoints.value.firstOrNull()?.url(port) ?: ""
+    private fun firstUrl(port: Int, https: Boolean): String =
+        AppContainer.network.endpoints.value.firstOrNull()?.url(port, https) ?: ""
 
-    private fun pickFreePort(): Int {
-        for (p in PREFERRED_PORTS) {
+    private fun pickFreePort(candidates: List<Int>): Int {
+        for (p in candidates) {
             if (isPortAvailable(p)) return p
         }
-        return runCatching { ServerSocket(0).use { it.localPort } }.getOrDefault(8080)
+        return runCatching { ServerSocket(0).use { it.localPort } }.getOrDefault(candidates.first())
     }
+
+    private fun pickFreeLoopbackPort(): Int =
+        runCatching { ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort } }.getOrDefault(18080)
 
     private fun isPortAvailable(port: Int): Boolean =
         runCatching { ServerSocket(port).use { true } }.getOrDefault(false)
@@ -245,6 +287,7 @@ class TransferService : Service() {
 
     companion object {
         const val ACTION_STOP = "app.filesetu.STOP"
+        const val ACTION_RESTART = "app.filesetu.RESTART"
         const val ACTION_ACCEPT_UPLOAD = "app.filesetu.ACCEPT_UPLOAD"
         const val ACTION_REJECT_UPLOAD = "app.filesetu.REJECT_UPLOAD"
         const val EXTRA_REQ_ID = "req_id"
@@ -252,9 +295,14 @@ class TransferService : Service() {
         const val IDLE_MINUTES = 15
         private const val IDLE_MS = IDLE_MINUTES * 60_000L
         private val PREFERRED_PORTS = listOf(8080, 8081, 8082, 8090, 8888)
+        private val PREFERRED_HTTPS_PORTS = listOf(8443, 8444, 8445, 8446, 8843)
 
         fun start(ctx: Context) {
             ContextCompat.startForegroundService(ctx, Intent(ctx, TransferService::class.java))
+        }
+
+        fun restart(ctx: Context) {
+            ContextCompat.startForegroundService(ctx, Intent(ctx, TransferService::class.java).setAction(ACTION_RESTART))
         }
 
         fun stop(ctx: Context) {

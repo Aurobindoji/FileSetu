@@ -72,7 +72,7 @@ class TransferRepository(
         lastActivityMs = System.currentTimeMillis()
     }
 
-    fun onServerStarted(port: Int) {
+    fun onServerStarted(port: Int, https: Boolean = false) {
         val pin = "%04d".format(rng.nextInt(10_000))
         sessionToken = UUID.randomUUID().toString()
         touchActivity()
@@ -80,6 +80,7 @@ class TransferRepository(
             it.copy(
                 running = true,
                 port = port,
+                https = https,
                 pin = pin,
                 statusLine = "",
             )
@@ -96,6 +97,7 @@ class TransferRepository(
         _state.update {
             it.copy(
                 running = false,
+                https = false,
                 pin = "",
                 statusLine = "",
                 incoming = null,

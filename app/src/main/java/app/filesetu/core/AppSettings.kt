@@ -57,6 +57,7 @@ data class AppSettings(
     val batteryAlertHiddenDay: String = "",
     val showMbOnPc: Boolean = true,
     val askBeforeReceiving: Boolean = true,
+    val useHttps: Boolean = false,
 ) {
     fun shouldShowBatteryAlert(isBatteryOptimized: Boolean): Boolean {
         if (!isBatteryOptimized) return false
@@ -89,6 +90,7 @@ class SettingsRepository(context: Context) {
         batteryAlertHiddenDay = prefs.getString(KEY_BATTERY_DAY, "") ?: "",
         showMbOnPc = prefs.getBoolean(KEY_SHOW_MB_ON_PC, true),
         askBeforeReceiving = prefs.getBoolean(KEY_ASK_BEFORE_RECEIVING, true),
+        useHttps = prefs.getBoolean(KEY_USE_HTTPS, false),
     )
 
     fun setLang(lang: AppLang) {
@@ -150,6 +152,11 @@ class SettingsRepository(context: Context) {
         _settings.update { it.copy(askBeforeReceiving = enabled) }
     }
 
+    fun setUseHttps(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_USE_HTTPS, enabled).apply()
+        _settings.update { it.copy(useHttps = enabled) }
+    }
+
     companion object {
         const val PREFS_NAME = "filesetu"
         private const val KEY_LANG = "lang"
@@ -162,5 +169,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_BATTERY_DAY = "battery_alert_day"
         private const val KEY_SHOW_MB_ON_PC = "show_mb_on_pc"
         private const val KEY_ASK_BEFORE_RECEIVING = "ask_before_receiving"
+        private const val KEY_USE_HTTPS = "use_https"
     }
 }

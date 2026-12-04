@@ -63,12 +63,12 @@ class TransferServer(
 ) {
     private val fails = ConcurrentHashMap<String, Pair<Int, Long>>()
 
-    fun start(port: Int): EmbeddedServer<*, *> {
+    fun start(port: Int, host: String = "0.0.0.0", secureCookie: Boolean = false): EmbeddedServer<*, *> {
         val indexBytes = readAsset("web/index.html")
         val cssBytes = readAsset("web/styles.css")
         val jsBytes = readAsset("web/app.js")
 
-        return embeddedServer(CIO, host = "0.0.0.0", port = port) {
+        return embeddedServer(CIO, host = host, port = port) {
             install(AutoHeadResponse)
             routing {
                 // Static Web UI assets
@@ -106,7 +106,7 @@ class TransferServer(
                         val tok = transferRepo.sessionToken
                         call.response.header(
                             HttpHeaders.SetCookie,
-                            "fs=$tok; Path=/; HttpOnly; SameSite=Strict",
+                            "fs=$tok; Path=/; HttpOnly; SameSite=Strict" + if (secureCookie) "; Secure" else "",
                         )
                         call.respond(HttpStatusCode.OK)
                     } else {

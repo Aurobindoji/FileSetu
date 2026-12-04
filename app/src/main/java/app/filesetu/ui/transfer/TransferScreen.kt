@@ -712,7 +712,7 @@ private fun ServerStatusCard(
                 )
             } else {
                 endpoints.forEach { ep ->
-                    val url = ep.url(state.port)
+                    val url = ep.url(state.port, state.https)
                     val badgeLabel = when (ep.kind) {
                         EndpointKind.HOTSPOT -> tr("हॉटस्पॉट", "Hotspot")
                         EndpointKind.USB -> "USB"
@@ -740,13 +740,20 @@ private fun ServerStatusCard(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     MorpheBadge(
                                         text = badgeLabel,
                                         textColor = fs.accent,
                                         bgColor = fs.accentContainer,
                                     )
+                                    if (state.https) {
+                                        MorpheBadge(
+                                            text = "🔒 HTTPS",
+                                            textColor = fs.success,
+                                            bgColor = fs.successBg,
+                                        )
+                                    }
                                     Text(
                                         text = ep.iface,
                                         style = MaterialTheme.typography.labelSmall,
@@ -781,6 +788,17 @@ private fun ServerStatusCard(
                             }
                         }
                     }
+                }
+                if (state.https) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = tr(
+                            "🔒 TLS एन्क्रिप्टेड · पहली बार Chrome/Edge में Advanced → Proceed दबाएँ",
+                            "🔒 TLS Encrypted · First time in Chrome/Edge click Advanced → Proceed",
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = fs.success,
+                    )
                 }
             }
 
