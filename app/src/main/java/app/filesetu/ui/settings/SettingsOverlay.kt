@@ -1,5 +1,7 @@
 package app.filesetu.ui.settings
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -523,22 +525,131 @@ private fun MainSettingsPage(
             }
         }
 
-        // About Info Card
+        // About App & Other Offline Apps Card
         MorpheCard(padding = PaddingValues(14.dp)) {
             Text(
-                text = "FileSetu v${BuildConfig.VERSION_NAME}",
+                text = tr("ℹ️ ऐप के बारे में · FileSetu v${BuildConfig.VERSION_NAME}", "ℹ️ About App · FileSetu v${BuildConfig.VERSION_NAME}"),
                 style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
                 color = fs.textPrimary,
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = tr(
-                    "फ़ाइल सेव स्थान: Download/FileSetu · ऑटो-स्टॉप: ${TransferService.IDLE_MINUTES} मिनट · रीयल-टाइम PC सिंक (SSE)",
-                    "Save folder: Download/FileSetu · Auto-stop: ${TransferService.IDLE_MINUTES} min · Real-time PC sync (SSE)",
+                    "बिना इंटरनेट Wi-Fi/हॉटस्पॉट/USB से PC ↔ Android तेज़ फ़ाइल ट्रांसफ़र (केवल PC ब्राउज़र से) और ऑफ़लाइन MB रजिस्टर।",
+                    "Offline PC ↔ Android high-speed file transfer over Wi-Fi/Hotspot/USB using only a PC browser, plus offline MB Register.",
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = fs.textMuted,
             )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = tr(
+                    "फ़ाइल सेव स्थान: Download/FileSetu · ऑटो-स्टॉप: ${TransferService.IDLE_MINUTES} मिनट · रीयल-टाइम PC सिंक (SSE)",
+                    "Save folder: Download/FileSetu · Auto-stop: ${TransferService.IDLE_MINUTES} min · Real-time PC sync (SSE)",
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = fs.textMuted,
+            )
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = fs.successBg,
+                border = BorderStroke(1.dp, fs.success.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = tr(
+                        "100% ऑफ़लाइन • शून्य ट्रैकिंग • शून्य विज्ञापन",
+                        "Full Offline • Zero Telemetry Tracking • Zero Ads",
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = fs.success,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = tr(
+                    "अन्य ऐप्स भी देखें — पूर्ण ऑफ़लाइन, शून्य ट्रैकिंग, शून्य विज्ञापन",
+                    "Check out other apps — Full Offline, Zero Telemetry Tracking, Zero Ads",
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = fs.accent,
+            )
+            Spacer(Modifier.height(8.dp))
+            val otherApps = listOf(
+                Triple(
+                    "FastPlanPDF",
+                    tr(
+                        "बड़े इंजीनियरिंग प्लान और सैकड़ों पेजों की PDF के लिए 60 FPS वेक्टर व HD रास्टर व्यूअर।",
+                        "60 FPS CAD vector & HD raster PDF viewer for large engineering plans and multi-page documents.",
+                    ),
+                    "https://github.com/Aurobindoji/FastPlanPDF/releases/latest",
+                ),
+                Triple(
+                    "FastPlanDWG",
+                    tr(
+                        "लेयर्स, माप (OSNAP), सर्च और 360° रोटेशन के साथ हल्का 60 FPS ऑफ़लाइन AutoCAD .dwg/.dxf व्यूअर।",
+                        "Lightweight 60 FPS offline AutoCAD .dwg & .dxf viewer with layers, OSNAP measure, search & 360° rotation.",
+                    ),
+                    "https://github.com/Aurobindoji/FastPlanDWG/releases/latest",
+                ),
+                Triple(
+                    "GPS Photo Stamp",
+                    tr(
+                        "लाइव GPS कैमरा और गैलरी फ़ोटो पर लोकेशन, कोऑर्डिनेट, समय, मौसम व EXIF स्टैम्प लगाने का ऐप।",
+                        "Live GPS camera & gallery stamper with editable location, coordinates, timestamp, weather & EXIF.",
+                    ),
+                    "https://github.com/Aurobindoji/gps-photo-stamp/releases/latest",
+                ),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                otherApps.forEach { (appName, appDesc, appUrl) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = fs.pillIdleBg,
+                        border = BorderStroke(1.dp, fs.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                runCatching {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(appUrl)))
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = appName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = fs.textPrimary,
+                                )
+                                Text(
+                                    text = appDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = fs.textMuted,
+                                )
+                            }
+                            Text(
+                                text = "↗",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = fs.accent,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(4.dp))
