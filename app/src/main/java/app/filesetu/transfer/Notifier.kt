@@ -64,6 +64,15 @@ object Notifier {
             .setOnlyAlertOnce(true)
             .setContentIntent(openPi)
             .addAction(0, stopLabel, stopPi)
+            // On the lock screen show it without the PIN (the PIN is the only key to the files).
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(ctx, CH_TRANSFER)
+                    .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+                    .setContentTitle(trFor(lang, "FileSetu चालू है", "FileSetu running"))
+                    .setOngoing(true)
+                    .build()
+            )
             .build()
     }
 

@@ -25,6 +25,7 @@ import io.ktor.server.request.contentType
 import io.ktor.server.request.header
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
+import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.response.cacheControl
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -65,6 +66,8 @@ class TransferServer(
     private val idleMinutes: Int,
 ) {
     private val fails = ConcurrentHashMap<String, Pair<Int, Long>>()
+    // Wrong PINs from all clients together (in HTTPS mode every client arrives as 127.0.0.1 via the tunnel).
+    private val totalFails = java.util.concurrent.atomic.AtomicInteger(0)
 
     fun start(port: Int, host: String = "0.0.0.0", secureCookie: Boolean = false): EmbeddedServer<*, *> {
         val indexBytes = readAsset("web/index.html")
@@ -73,6 +76,14 @@ class TransferServer(
 
         return embeddedServer(CIO, host = host, port = port) {
             install(AutoHeadResponse)
+            // Only requests addressed to an IP address or localhost: stops a web page on another
+            // site from reaching this server through a DNS trick (DNS rebinding).
+            intercept(ApplicationCallPipeline.Plugins) {
+                if (!hostAllowed(context.request.headers[HttpHeaders.Host])) {
+                    context.respond(HttpStatusCode.Forbidden)
+                    finish()
+                }
+            }
             routing {
                 // Static Web UI assets
                 get("/") {
@@ -97,8 +108,9 @@ class TransferServer(
                         call.respond(HttpStatusCode.TooManyRequests)
                         return@post
                     }
+                    fails.entries.removeIf { now - it.value.second >= 60_000L }
                     val bodyPin = runCatching {
-                        val txt = call.receiveText().trim()
+                        val txt = (call.receiveTextLimited(1024) ?: "").trim()
                         if (txt.startsWith("{")) JSONObject(txt).optString("pin", "") else ""
                     }.getOrDefault("")
                     val pin = bodyPin.ifBlank { call.request.queryParameters["pin"] ?: "" }.trim()
@@ -115,6 +127,12 @@ class TransferServer(
                     } else {
                         val count = if (rec != null && now - rec.second < 60_000L) rec.first + 1 else 1
                         fails[ip] = count to now
+                        // Many wrong PINs in total: show a new PIN on the phone, so guessing has to start over.
+                        if (totalFails.incrementAndGet() >= 20) {
+                            totalFails.set(0)
+                            fails.clear()
+                            transferRepo.rotatePin()
+                        }
                         call.respond(HttpStatusCode.Unauthorized)
                     }
                 }
@@ -231,7 +249,7 @@ class TransferServer(
                 post("/api/upload-request") {
                     if (!call.isAuthed()) return@post call.respond(HttpStatusCode.Unauthorized)
                     transferRepo.touchActivity()
-                    val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                    val body = runCatching { JSONObject(call.receiveTextLimited(16 * 1024) ?: "") }.getOrNull()
                     val rawName = body?.optString("name", "")?.ifBlank { null }
                         ?: call.request.queryParameters["name"] ?: "file"
                     val size = body?.optLong("size", -1L)
@@ -331,7 +349,7 @@ class TransferServer(
                 // Two-way Text / Link Notes
                 post("/api/text") {
                     if (!call.isAuthed()) return@post call.respond(HttpStatusCode.Unauthorized)
-                    val text = call.receiveText().trim()
+                    val text = (call.receiveTextLimited(256 * 1024) ?: "").trim()
                     if (text.isEmpty() || text.length > 64_000) {
                         return@post call.respond(HttpStatusCode.BadRequest)
                     }
@@ -419,7 +437,7 @@ class TransferServer(
                     if (!call.isAuthed()) return@get call.respond(HttpStatusCode.Unauthorized)
                     if (!settingsRepo.current.showMbOnPc) return@get call.respond(HttpStatusCode.Forbidden)
                     transferRepo.touchActivity()
-                    val json = MbExporter.buildBackupJson(mbRepo.state.value)
+                    val json = MbExporter.buildBackupJson(mbRepo.state.value, includePins = false)
                     call.response.header(
                         HttpHeaders.ContentDisposition,
                         ContentDisposition.Attachment.withParameter(
@@ -431,6 +449,29 @@ class TransferServer(
                 }
             }
         }
+    }
+
+    /** Reads a small request body, or null if it is bigger than [max] bytes (never buffers more). */
+    private suspend fun ApplicationCall.receiveTextLimited(max: Int): String? {
+        val declared = request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (declared != null && declared > max) return null
+        val channel = receiveChannel()
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        while (!channel.isClosedForRead) {
+            val n = channel.readAvailable(buf, 0, buf.size)
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            if (out.size() > max) return null
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    private fun hostAllowed(hostHeader: String?): Boolean {
+        val h = (hostHeader ?: return false).trim().lowercase()
+        if (h.startsWith("[")) return h.substringBefore("]").drop(1).matches(Regex("[0-9a-f:.%]+"))   // IPv6 literal
+        val host = h.substringBefore(":")
+        return host == "localhost" || host.matches(Regex("(\\d{1,3}\\.){3}\\d{1,3}"))
     }
 
     private fun ApplicationCall.isAuthed(): Boolean {

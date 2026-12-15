@@ -88,6 +88,14 @@ class TransferRepository(
         emitSse("state")
     }
 
+    /** New PIN while the server keeps running (after many wrong PINs); logged-in PCs stay logged in. */
+    fun rotatePin() {
+        if (!_state.value.running) return
+        val pin = "%04d".format(rng.nextInt(10_000))
+        _state.update { it.copy(pin = pin) }
+        emitSse("state")
+    }
+
     fun onServerStopped() {
         sessionToken = ""
         activeIncoming.clear()

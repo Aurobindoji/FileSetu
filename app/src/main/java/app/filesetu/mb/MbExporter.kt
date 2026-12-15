@@ -188,7 +188,8 @@ object MbExporter {
 </body></html>"""
     }
 
-    fun buildBackupJson(state: MbState): String {
+    /** [includePins] = false for the copy sent to a PC: the 4-digit PIN hashes never leave the phone. */
+    fun buildBackupJson(state: MbState, includePins: Boolean = true): String {
         val booksArr = JSONArray()
         for (b in state.books) {
             booksArr.put(
@@ -207,8 +208,8 @@ object MbExporter {
                     .put("name", p.name)
                     .put("designation", p.designation)
                     .put("phone", p.phone)
-                    .put("pinHash", p.pinHash)
-                    .put("pinSalt", p.pinSalt)
+                    .put("pinHash", if (includePins) p.pinHash else "")
+                    .put("pinSalt", if (includePins) p.pinSalt else "")
                     .put("createdAt", p.createdAt)
             )
         }

@@ -82,6 +82,9 @@ class MbRepository(
         }
     }
 
+    private fun isOwnMediaName(name: String, prefix: String): Boolean =
+        name.isNotBlank() && SAFE_MEDIA_RE.matches(name) && name.startsWith(prefix) && !name.contains("..")
+
     fun resolveMediaFile(name: String): File? {
         if (!SAFE_MEDIA_RE.matches(name)) return null
         if (!name.startsWith("sig_") && !name.startsWith("photo_")) return null
@@ -641,8 +644,9 @@ class MbRepository(
                     phone = o.optString("phone", ""),
                     remarks = o.optString("remarks", ""),
                     timestamp = ts,
-                    signatureFile = o.optString("signatureFile", "").ifBlank { null },
-                    photoFile = o.optString("photoFile", "").ifBlank { null },
+                    // Only plain names of the app's own picture files (never paths like ../records.json)
+                    signatureFile = o.optString("signatureFile", "").takeIf { isOwnMediaName(it, "sig_") },
+                    photoFile = o.optString("photoFile", "").takeIf { isOwnMediaName(it, "photo_") },
                     pinVerified = o.optBoolean("pinVerified", false),
                     receiptCode = o.optString("receiptCode", "").ifBlank {
                         MbCrypto.receiptCode(id, mb, person, ts)
