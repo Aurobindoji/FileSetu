@@ -97,8 +97,15 @@ class MainActivity : ComponentActivity() {
         TransferService.start(this)
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Change the launcher icon only while the app is in the background (festival icons).
+        FestivalIcon.apply(applicationContext)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FestivalIcon.scheduleNext(applicationContext)
         AppContainer.init(this)
         AppContainer.updater.checkOncePerDay()
         publishShareShortcut()
@@ -356,19 +363,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun publishShareShortcut() {
-        runCatching {
-            val shortcut = ShortcutInfoCompat.Builder(this, "share_to_pc")
-                .setShortLabel("FileSetu")
-                .setLongLabel("FileSetu — PC को भेजें")
-                .setIcon(IconCompat.createWithResource(this, R.mipmap.ic_launcher))
-                .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
-                .setCategories(setOf("app.filesetu.category.SHARE_TARGET"))
-                .setLongLived(true)
-                .build()
-            ShortcutManagerCompat.pushDynamicShortcut(this, shortcut)
-        }
-    }
+    private fun publishShareShortcut() = ShareShortcut.publish(this)
 }
 
 @Composable

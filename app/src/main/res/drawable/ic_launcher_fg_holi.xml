@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the app's own picture a little smaller and lower, the festival decoration above it -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_launcher_fg" android:left="8dp" android:right="8dp" android:top="15dp" android:bottom="1dp" />
+    <item android:drawable="@drawable/ic_fest_deco_holi" />
+</layer-list>

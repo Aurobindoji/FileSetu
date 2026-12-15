@@ -25,6 +25,7 @@ PC ↔ मोबाइल फ़ाइल ट्रांसफ़र, बिन
 - **माप-पुस्तिका (MB) लेन-देन रजिस्टर:** `My MB / Given Out / With Me` 3-बटन व्यू, `(दिए/कुल)` टैब काउंट, हर MB व व्यक्ति का पूरा इतिहास, डुप्लीकेट लेन-देन पर blinking चेतावनी व अलर्ट साउंड, 4-अंकीय PIN + डिजिटल हस्ताक्षर + वैकल्पिक फ़ोटो, WhatsApp/SMS रसीद, फ़ोन PIN सुरक्षा, PC पर दिखाने/छिपाने का प्राइवेसी टॉगल, और इन-ऐप Excel (CSV) / प्रिंट PDF / JSON बैकअप व रीस्टोर
 - PIN से सुरक्षा; 15 मिनट निष्क्रिय रहने पर server अपने-आप बंद; बैटरी अलर्ट को आज या हमेशा के लिए छुपाने का विकल्प
 - टूटा download फिर से शुरू (HTTP Range सपोर्ट)
+- **त्योहार वाले icon:** होली, दिवाली, ईद, क्रिसमस और नए साल पर (एक दिन पहले और त्योहार के दिन) ऐप का icon अपने-आप त्योहार वाला हो जाता है, बिना internet के, फिर सामान्य हो जाता है।
 - हिंदी / English, आई फ़ाइलों की history, कोई internet, cloud या account नहीं — डेटा आपके नेटवर्क से बाहर नहीं जाता
 
 ## सुझाव
@@ -58,6 +59,7 @@ only needs a browser (Chrome / Edge). Works over the phone's hotspot, the same W
 - **Morphe-Style Material You Theme & 12 Animated Backgrounds:** Dark / Light / System modes, Pure Black AMOLED, and 60fps battery-safe backgrounds (`Circles`, `Rings`, `Mesh`, `Space`, `Shapes`, `Snow`, `Grid`, `Particles`, `Lava lamp`, `Matrix`, etc.) with tilt parallax
 - **Measurement Book (MB) Handover Register:** Clean `My MB / Given Out / With Me` 3-button layout, live `(Given/Total)` tab badge, full MB & Person histories, duplicate handover blinking alert + chime, recipient 4-digit PIN + digital signature + optional photo proof, shareable receipts, Phone PIN admin lock, PC visibility privacy toggle, and in-app Excel (CSV) / Print PDF / JSON Backup & Restore
 - PIN protection, 15-minute idle auto-stop, daily/permanent battery alert dismissal, resumable downloads (HTTP Range), Hindi / English
+- **Festival icons:** around Holi, Diwali, Eid, Christmas and New Year (the day before and the day itself) the launcher icon changes to a festival version by itself, offline, and goes back afterwards.
 - No internet, cloud or account — files never leave your local network
 
 ### Tips
