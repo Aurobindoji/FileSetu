@@ -34,7 +34,14 @@ class SignaturePadView(context: Context) : View(context) {
     private var lastX = 0f
     private var lastY = 0f
 
+    // The same strokes as points scaled to 0..1, so they can be saved (process death while the
+    // camera is open) and drawn again at any view size
+    private val strokePts = mutableListOf<MutableList<Float>>()
+    private var currentPts: MutableList<Float>? = null
+
     var onSignedChanged: ((Boolean) -> Unit)? = null
+    /** Called after each finished stroke and on clear, with [exportStrokes]. */
+    var onStrokesChanged: ((String) -> Unit)? = null
 
     val hasSignature: Boolean get() = strokes.isNotEmpty()
 
@@ -58,6 +65,8 @@ class SignaturePadView(context: Context) : View(context) {
                 }
                 strokes += p
                 currentPath = p
+                currentPts = mutableListOf<Float>().also { strokePts += it }
+                addPt(x, y)
                 lastX = x
                 lastY = y
                 onSignedChanged?.invoke(true)
@@ -66,6 +75,7 @@ class SignaturePadView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 currentPath?.quadTo(lastX, lastY, (lastX + x) / 2f, (lastY + y) / 2f)
+                addPt(x, y)
                 lastX = x
                 lastY = y
                 invalidate()
@@ -74,7 +84,9 @@ class SignaturePadView(context: Context) : View(context) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 currentPath?.lineTo(x, y)
                 currentPath = null
+                currentPts = null
                 parent?.requestDisallowInterceptTouchEvent(false)
+                onStrokesChanged?.invoke(exportStrokes())
                 invalidate()
                 return true
             }
@@ -84,9 +96,77 @@ class SignaturePadView(context: Context) : View(context) {
 
     fun clear() {
         strokes.clear()
+        strokePts.clear()
         currentPath = null
+        currentPts = null
         onSignedChanged?.invoke(false)
+        onStrokesChanged?.invoke("")
         invalidate()
+    }
+
+    private fun addPt(x: Float, y: Float) {
+        val w = width.coerceAtLeast(1).toFloat()
+        val h = height.coerceAtLeast(1).toFloat()
+        currentPts?.apply { add(x / w); add(y / h) }
+    }
+
+    /** "x,y x,y;x,y ..." with points scaled to 0..1 (strokes separated by ';'). */
+    fun exportStrokes(): String = encodeStrokes(strokePts)
+
+    /** Restores strokes saved by [exportStrokes]; drawn once the view has a size. */
+    fun importStrokes(data: String) {
+        strokePts.clear()
+        strokePts += decodeStrokes(data)
+        rebuildPaths()
+        onSignedChanged?.invoke(strokePts.isNotEmpty())
+        invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        rebuildPaths()
+    }
+
+    private fun rebuildPaths() {
+        strokes.clear()
+        if (width <= 0 || height <= 0) return
+        val w = width.toFloat()
+        val h = height.toFloat()
+        for (pts in strokePts) {
+            if (pts.size < 2) continue
+            var px = pts[0] * w
+            var py = pts[1] * h
+            val p = Path().apply { moveTo(px, py); lineTo(px + 0.1f, py + 0.1f) }
+            var i = 2
+            while (i + 1 < pts.size) {
+                val x = pts[i] * w
+                val y = pts[i + 1] * h
+                p.quadTo(px, py, (px + x) / 2f, (py + y) / 2f)
+                px = x; py = y
+                i += 2
+            }
+            p.lineTo(px, py)
+            strokes += p
+        }
+    }
+
+    companion object {
+        fun encodeStrokes(strokes: List<List<Float>>): String =
+            strokes.filter { it.size >= 2 }.joinToString(";") { pts ->
+                pts.chunked(2).filter { it.size == 2 }.joinToString(" ") { "%.4f,%.4f".format(java.util.Locale.US, it[0], it[1]) }
+            }
+
+        fun decodeStrokes(data: String): List<MutableList<Float>> =
+            data.split(';').mapNotNull { st ->
+                val pts = mutableListOf<Float>()
+                for (pair in st.trim().split(' ')) {
+                    val xy = pair.split(',')
+                    val x = xy.getOrNull(0)?.toFloatOrNull()
+                    val y = xy.getOrNull(1)?.toFloatOrNull()
+                    if (x != null && y != null) { pts += x; pts += y }
+                }
+                pts.takeIf { it.size >= 2 }
+            }
     }
 
     fun exportBitmap(): Bitmap? {

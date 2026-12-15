@@ -150,19 +150,28 @@ class TransferServer(
                     call.response.cacheControl(CacheControl.NoStore(null))
                     call.response.header("X-Accel-Buffering", "no")
                     call.respondBytesWriter(contentType = ContentType.Text.EventStream) {
+                        // Notes (up to a few MB) go out only when the list changed; progress updates
+                        // several times a second then stay small. The page keeps the notes it has.
+                        var sentNotes: Any? = null
+                        fun stateEvent(): String {
+                            val notes = transferRepo.state.value.notes
+                            val withNotes = notes !== sentNotes
+                            sentNotes = notes
+                            return "event: state\ndata: ${buildStateJson(includeNotes = withNotes)}\n\n"
+                        }
                         try {
                             pumpSseEvents(
                                 sources = listOf(transferRepo.sseEvents, mbRepo.changeEvents),
                                 keepRunning = { transferRepo.state.value.running },
                                 onReady = {
-                                    writeStringUtf8("event: state\ndata: ${buildStateJson()}\n\n")
+                                    writeStringUtf8(stateEvent())
                                     flush()
                                 },
                                 onBatch = { wantState, wantMb ->
                                     val mb = wantMb && settingsRepo.current.showMbOnPc
                                     val st = wantState || (wantMb && !mb)
                                     if (!st && !mb) writeStringUtf8(": keepalive\n\n")
-                                    if (st) writeStringUtf8("event: state\ndata: ${buildStateJson()}\n\n")
+                                    if (st) writeStringUtf8(stateEvent())
                                     if (mb) writeStringUtf8("event: mb\ndata: ${buildMbJson()}\n\n")
                                     flush()
                                 },
@@ -488,7 +497,7 @@ class TransferServer(
         return request.cookies["fs"] == tok
     }
 
-    private fun buildStateJson(): String {
+    private fun buildStateJson(includeNotes: Boolean = true): String {
         val st = transferRepo.state.value
         val cfg = settingsRepo.current
         val device = listOf(Build.MANUFACTURER, Build.MODEL)
@@ -523,7 +532,7 @@ class TransferServer(
         }
 
         val noteArr = JSONArray()
-        for (n in st.notes) {
+        if (includeNotes) for (n in st.notes) {
             noteArr.put(
                 JSONObject()
                     .put("id", n.id)
@@ -542,7 +551,8 @@ class TransferServer(
             .put("askBeforeReceiving", cfg.askBeforeReceiving)
             .put("outbox", outArr)
             .put("received", recArr)
-            .put("notes", noteArr)
+
+        if (includeNotes) root.put("notes", noteArr)
 
         val inc = st.incoming
         if (inc != null) {
@@ -633,6 +643,38 @@ class TransferServer(
 /**
  * Streams an OutFile to PC without per-chunk dispatcher switching and always resets transfer flags in finally.
  */
+/**
+ * Opens [uri] positioned at [offset]. A file descriptor seeks at once; a plain stream (some
+ * providers have no descriptor) falls back to skipping.
+ */
+internal fun openAt(ctx: Context, uri: android.net.Uri, offset: Long): java.io.InputStream? {
+    if (offset > 0L) {
+        val pfd = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+        if (pfd != null) {
+            val fis = java.io.FileInputStream(pfd.fileDescriptor)
+            val ok = runCatching { fis.channel.position(offset); true }.getOrDefault(false)
+            if (ok) {
+                return object : java.io.FilterInputStream(fis) {
+                    override fun close() { runCatching { super.close() }; runCatching { pfd.close() } }
+                }
+            }
+            runCatching { fis.close() }; runCatching { pfd.close() }
+        }
+    }
+    val input = ctx.contentResolver.openInputStream(uri) ?: return null
+    var toSkip = offset
+    while (toSkip > 0L) {
+        val skipped = input.skip(toSkip)
+        if (skipped <= 0L) {
+            if (input.read() < 0) break
+            toSkip--
+        } else {
+            toSkip -= skipped
+        }
+    }
+    return input
+}
+
 private class OutFileStreamContent(
     private val ctx: Context,
     private val transferRepo: TransferRepository,
@@ -646,25 +688,14 @@ private class OutFileStreamContent(
     override val contentLength: Long? = length
 
     override suspend fun writeTo(channel: ByteWriteChannel) {
-        transferRepo.onOutboxStreamStart(file.id)
+        transferRepo.onOutboxStreamStart(file.id, start)
         var sent = 0L
+        var reported = 0L
         var completed = false
         var lastTick = 0L
         try {
             withContext(Dispatchers.IO) {
-                ctx.contentResolver.openInputStream(file.uri)?.use { input ->
-                    if (start > 0L) {
-                        var toSkip = start
-                        while (toSkip > 0L) {
-                            val skipped = input.skip(toSkip)
-                            if (skipped <= 0L) {
-                                if (input.read() < 0) break
-                                toSkip--
-                            } else {
-                                toSkip -= skipped
-                            }
-                        }
-                    }
+                openAt(ctx, file.uri, start)?.use { input ->
                     val buf = ByteArray(128 * 1024)
                     var remaining = length ?: Long.MAX_VALUE
                     while (remaining > 0L) {
@@ -677,7 +708,8 @@ private class OutFileStreamContent(
                         val now = System.currentTimeMillis()
                         if (now - lastTick >= 180L) {
                             lastTick = now
-                            transferRepo.onOutboxStreamProgress(file.id, start + sent)
+                            transferRepo.onOutboxStreamProgress(file.id, sent - reported)
+                            reported = sent
                         }
                     }
                     completed = (length == null || remaining <= 0L)
@@ -685,7 +717,7 @@ private class OutFileStreamContent(
             }
             if (completed) onDone()
         } finally {
-            transferRepo.onOutboxStreamEnd(file.id, completed = completed, sentBytes = start + sent)
+            transferRepo.onOutboxStreamEnd(file.id, completed = completed, deltaBytes = sent - reported)
         }
     }
 }
@@ -706,6 +738,7 @@ private class StreamingZipContent(
         val used = HashSet<String>()
         var activeFileId: String? = null
         var activeSent = 0L
+        var activeReported = 0L
 
         withContext(Dispatchers.IO) {
             try {
@@ -721,6 +754,7 @@ private class StreamingZipContent(
                         zos.putNextEntry(ZipEntry(entryName))
                         activeFileId = f.id
                         activeSent = 0L
+                        activeReported = 0L
                         var lastTick = 0L
                         transferRepo.onOutboxStreamStart(f.id)
                         var fileDone = false
@@ -734,14 +768,15 @@ private class StreamingZipContent(
                                     val now = System.currentTimeMillis()
                                     if (now - lastTick >= 200L) {
                                         lastTick = now
-                                        transferRepo.onOutboxStreamProgress(f.id, activeSent)
+                                        transferRepo.onOutboxStreamProgress(f.id, activeSent - activeReported)
+                                        activeReported = activeSent
                                     }
                                 }
                             }
                             zos.closeEntry()
                             fileDone = true
                         } finally {
-                            transferRepo.onOutboxStreamEnd(f.id, completed = fileDone, sentBytes = activeSent)
+                            transferRepo.onOutboxStreamEnd(f.id, completed = fileDone, deltaBytes = activeSent - activeReported)
                             activeFileId = null
                         }
                     }
@@ -750,7 +785,7 @@ private class StreamingZipContent(
                 bridge.flush()
             } finally {
                 activeFileId?.let { id ->
-                    transferRepo.onOutboxStreamEnd(id, completed = false, sentBytes = activeSent)
+                    transferRepo.onOutboxStreamEnd(id, completed = false, deltaBytes = activeSent - activeReported)
                 }
             }
         }

@@ -124,6 +124,8 @@ fun MbEntryDialog(
     var skipSignature by rememberSaveable { mutableStateOf(false) }
     var hasSignature by remember { mutableStateOf(false) }
     var signaturePadRef by remember { mutableStateOf<SignaturePadView?>(null) }
+    // The drawn signature as points: survives the app being killed while the Camera app is open
+    var signatureData by rememberSaveable { mutableStateOf("") }
 
     // Camera temp paths survive process/activity recreation cleanly in cacheDir/mb_camera/
     var pendingCamPath by rememberSaveable { mutableStateOf("") }
@@ -673,6 +675,8 @@ fun MbEntryDialog(
                                             hasSignature = signed
                                             if (signed) errorText = ""
                                         }
+                                        if (signatureData.isNotEmpty()) pad.importStrokes(signatureData)
+                                        pad.onStrokesChanged = { signatureData = it }
                                         signaturePadRef = pad
                                     }
                                 },
@@ -691,6 +695,7 @@ fun MbEntryDialog(
                                     if (checked) {
                                         hasSignature = false
                                         signaturePadRef = null
+                                        signatureData = ""
                                     }
                                 },
                             )

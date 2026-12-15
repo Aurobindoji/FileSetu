@@ -200,45 +200,44 @@ class TransferRepository(
         emitSse("state")
     }
 
-    fun onOutboxStreamStart(id: String) {
+    /**
+     * A download may come as one stream or as several Range streams (resume, download managers
+     * with parallel parts). [OutFile.sentBytes] adds up the bytes of ALL streams of one download;
+     * a new download starts when no stream is active (a resume from [startOffset] counts the
+     * bytes before it as already received). It counts as downloaded once, when its last stream
+     * ends with the whole size delivered.
+     */
+    fun onOutboxStreamStart(id: String, startOffset: Long = 0L) {
         touchActivity()
         _state.update { s ->
             s.copy(outbox = s.outbox.map {
                 if (it.id == id) it.copy(
                     activeStreams = it.activeStreams + 1,
                     transferring = true,
-                    sentBytes = 0L,
+                    sentBytes = if (it.activeStreams == 0) startOffset.coerceAtLeast(0L) else it.sentBytes,
                 ) else it
             })
         }
         emitSse("state")
     }
 
-    fun onOutboxStreamProgress(id: String, sentBytes: Long) {
+    fun onOutboxStreamProgress(id: String, deltaBytes: Long) {
+        if (deltaBytes <= 0L) return
         touchActivity()
         _state.update { s ->
             s.copy(outbox = s.outbox.map {
-                if (it.id == id) it.copy(transferring = true, sentBytes = sentBytes) else it
+                if (it.id == id) it.copy(transferring = true, sentBytes = it.sentBytes + deltaBytes) else it
             })
         }
         emitSse("state")
     }
 
-    fun onOutboxStreamEnd(id: String, completed: Boolean, sentBytes: Long) {
+    fun onOutboxStreamEnd(id: String, completed: Boolean, deltaBytes: Long) {
         touchActivity()
         val now = System.currentTimeMillis()
         _state.update { s ->
             s.copy(outbox = s.outbox.map {
-                if (it.id != id) it else {
-                    val left = (it.activeStreams - 1).coerceAtLeast(0)
-                    it.copy(
-                        activeStreams = left,
-                        transferring = left > 0,
-                        sentBytes = if (completed) it.size.coerceAtLeast(sentBytes) else sentBytes,
-                        downloadedCount = if (completed) it.downloadedCount + 1 else it.downloadedCount,
-                        lastDownloadedAt = if (completed) now else it.lastDownloadedAt,
-                    )
-                }
+                if (it.id != id) it else outboxAfterStreamEnd(it, completed, deltaBytes, now)
             })
         }
         emitSse("state")
@@ -403,6 +402,25 @@ class TransferRepository(
     }
 
     companion object {
+        /** (streams left, bytes so far, counts as one finished download) after one stream ends */
+        internal fun streamEnd(size: Long, activeStreams: Int, sentBytes: Long, deltaBytes: Long, completed: Boolean): Triple<Int, Long, Boolean> {
+            val left = (activeStreams - 1).coerceAtLeast(0)
+            val sent = sentBytes + deltaBytes.coerceAtLeast(0L)
+            val whole = if (size > 0L) sent >= size else completed
+            return Triple(left, if (size > 0L) sent.coerceAtMost(size) else sent, left == 0 && whole)
+        }
+
+        internal fun outboxAfterStreamEnd(f: OutFile, completed: Boolean, deltaBytes: Long, now: Long): OutFile {
+            val (left, sent, done) = streamEnd(f.size, f.activeStreams, f.sentBytes, deltaBytes, completed)
+            return f.copy(
+                activeStreams = left,
+                transferring = left > 0,
+                sentBytes = sent,
+                downloadedCount = if (done) f.downloadedCount + 1 else f.downloadedCount,
+                lastDownloadedAt = if (done) now else f.lastDownloadedAt,
+            )
+        }
+
         private const val KEY_HISTORY = "history"
         private const val MAX_HISTORY = 200
         private const val MAX_NOTES = 50

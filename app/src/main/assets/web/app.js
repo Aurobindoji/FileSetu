@@ -396,6 +396,8 @@
   }
 
   function handleStatePayload(s) {
+    // Live updates leave out the notes when they did not change: keep the ones we have
+    if (s.notes === undefined) s.notes = (lastState && lastState.notes) || [];
     showApp();
     $("#device").textContent = T("connected") + s.device;
     $("#device").title = T("idle")(s.idleMinutes);
