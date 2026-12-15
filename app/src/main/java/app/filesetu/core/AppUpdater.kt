@@ -354,7 +354,8 @@ class AppUpdater(
         for (hop in 0 until 6) {
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                connectTimeout = 15_000
+                // One of GitHub's download addresses may not answer on some networks: try the next one after ~4 s
+                connectTimeout = 4_000
                 readTimeout = 25_000
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "FileSetu/${BuildConfig.VERSION_NAME}")
