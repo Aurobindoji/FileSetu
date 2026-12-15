@@ -584,6 +584,20 @@
     });
   }
 
+  // After a download finishes, pull one fresh snapshot so a row never stays on the
+  // phone's last "transferring" state if a live push was missed.
+  let resyncTimer = null;
+  function scheduleStateResync() {
+    if (resyncTimer) clearTimeout(resyncTimer);
+    resyncTimer = setTimeout(async () => {
+      resyncTimer = null;
+      try {
+        const r = await fetch("/api/state", { cache: "no-store" });
+        if (r.ok) handleStatePayload(await r.json());
+      } catch {}
+    }, 700);
+  }
+
   function downloadOutboxFile(id) {
     const f = (lastState?.outbox || []).find(x => x.id === id);
     if (!f || dlState[id]?.active) return;
@@ -623,6 +637,7 @@
         setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
         dlState[id] = { active: false, pct: 100, loaded: f.size, total: f.size, speed: "", done: true, err: false };
         renderOutboxInPlace(lastState?.outbox || []);
+        scheduleStateResync();
       } else if (xhr.status === 401) {
         delete dlState[id]; showLogin(T("pinAgain"));
       } else {

@@ -41,9 +41,12 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writeStringUtf8
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -129,25 +132,23 @@ class TransferServer(
                     call.response.cacheControl(CacheControl.NoStore(null))
                     call.response.header("X-Accel-Buffering", "no")
                     call.respondBytesWriter(contentType = ContentType.Text.EventStream) {
-                        writeStringUtf8("event: state\ndata: ${buildStateJson()}\n\n")
-                        flush()
-                        val events = merge(transferRepo.sseEvents, mbRepo.changeEvents)
                         try {
-                            while (transferRepo.state.value.running) {
-                                val ev = withTimeoutOrNull(20_000L) { events.first() }
-                                when (ev) {
-                                    null -> writeStringUtf8(": keepalive\n\n")
-                                    "mb" -> {
-                                        if (settingsRepo.current.showMbOnPc) {
-                                            writeStringUtf8("event: mb\ndata: ${buildMbJson()}\n\n")
-                                        } else {
-                                            writeStringUtf8("event: state\ndata: ${buildStateJson()}\n\n")
-                                        }
-                                    }
-                                    else -> writeStringUtf8("event: state\ndata: ${buildStateJson()}\n\n")
-                                }
-                                flush()
-                            }
+                            pumpSseEvents(
+                                sources = listOf(transferRepo.sseEvents, mbRepo.changeEvents),
+                                keepRunning = { transferRepo.state.value.running },
+                                onReady = {
+                                    writeStringUtf8("event: state\ndata: ${buildStateJson()}\n\n")
+                                    flush()
+                                },
+                                onBatch = { wantState, wantMb ->
+                                    val mb = wantMb && settingsRepo.current.showMbOnPc
+                                    val st = wantState || (wantMb && !mb)
+                                    if (!st && !mb) writeStringUtf8(": keepalive\n\n")
+                                    if (st) writeStringUtf8("event: state\ndata: ${buildStateJson()}\n\n")
+                                    if (mb) writeStringUtf8("event: mb\ndata: ${buildMbJson()}\n\n")
+                                    flush()
+                                },
+                            )
                         } catch (_: Throwable) {
                             // Client disconnected
                         }
@@ -735,5 +736,46 @@ private class ChannelOutputStream(private val channel: ByteWriteChannel) : Outpu
         kotlinx.coroutines.runBlocking {
             channel.flush()
         }
+    }
+}
+
+/**
+ * Drives one SSE connection. Keeps ONE subscription to every source for the whole connection:
+ * re-subscribing per event (flow.first() in a loop) lost every event emitted while a snapshot was
+ * being written, e.g. the end of a second small download, leaving the PC row stuck on "0 %".
+ * Subscribes before [onReady] so nothing falls between the first snapshot and the stream, and
+ * coalesces a burst into one [onBatch] call (wantState / wantMb; both false = keepalive).
+ */
+internal suspend fun pumpSseEvents(
+    sources: List<Flow<String>>,
+    keepRunning: () -> Boolean,
+    keepaliveMs: Long = 20_000L,
+    onReady: suspend () -> Unit,
+    onBatch: suspend (wantState: Boolean, wantMb: Boolean) -> Unit,
+) = coroutineScope {
+    val pending = Channel<String>(Channel.UNLIMITED)
+    val collectors = sources.map { flow ->
+        launch(start = CoroutineStart.UNDISPATCHED) { flow.collect { pending.send(it) } }
+    }
+    try {
+        onReady()
+        while (keepRunning()) {
+            val first = withTimeoutOrNull(keepaliveMs) { pending.receive() }
+            if (first == null) {
+                onBatch(false, false)
+                continue
+            }
+            var wantState = false
+            var wantMb = false
+            var ev: String? = first
+            while (ev != null) {
+                if (ev == "mb") wantMb = true else wantState = true
+                ev = pending.tryReceive().getOrNull()
+            }
+            onBatch(wantState, wantMb)
+        }
+    } finally {
+        collectors.forEach { it.cancel() }
+        pending.close()
     }
 }
