@@ -50,6 +50,7 @@ import app.filesetu.BuildConfig
 import app.filesetu.TransferService
 import app.filesetu.core.AppContainer
 import app.filesetu.core.AppLang
+import app.filesetu.core.AppShare
 import app.filesetu.core.AppSettings
 import app.filesetu.core.BgStyle
 import app.filesetu.core.LocalLang
@@ -568,6 +569,24 @@ private fun MainSettingsPage(
                     color = fs.success,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            val shareTitle = tr("ऐप शेयर करें", "Share app")
+            val shareFailed = tr("शेयर नहीं हो सका", "Could not share")
+            val prepareFailed = tr("APK तैयार नहीं हो सकी", "Could not prepare the APK")
+            OutlinedButton(
+                onClick = { AppShare.shareApk(ctx, shareTitle, shareFailed, prepareFailed) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, fs.accentBorder),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    tr("📤 ऐप शेयर करें (APK फ़ाइल)", "📤 Share app (APK file)"),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = fs.accent,
                 )
             }
             Spacer(Modifier.height(10.dp))

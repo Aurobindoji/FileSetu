@@ -6,4 +6,5 @@
     <cache-path name="mb_camera" path="mb_camera/" />
     <cache-path name="exports" path="exports/" />
     <cache-path name="updates" path="updates/" />
+    <cache-path name="app_share" path="app_share/" />
 </paths>
