@@ -322,6 +322,14 @@ class TransferServer(
                                 }
                             }
                         }
+                        // A connection that broke off early (Wi-Fi drop, PC page closed) ends the read
+                        // loop like a normal end: only a body of the announced length is a whole file
+                        if (total >= 0L && received != total) {
+                            withContext(Dispatchers.IO) { sink.abort() }
+                            val langNow = settingsRepo.current.lang
+                            transferRepo.setStatusLine(trFor(langNow, "अधूरी फ़ाइल हटाई गई: $clean", "Incomplete file discarded: $clean"))
+                            return@put call.respond(HttpStatusCode.BadRequest, "incomplete upload ($received of $total bytes)")
+                        }
                         val (savedUri, finalName) = withContext(Dispatchers.IO) { sink.finish() }
                         val inFile = InFile(
                             name = finalName,
@@ -701,11 +709,15 @@ private class StreamingZipContent(
 
         withContext(Dispatchers.IO) {
             try {
-                ZipOutputStream(bridge).use { zos ->
+                // The deflater writes in 512-byte pieces: buffer them, so the network channel (one
+                // runBlocking per write) sees large blocks
+                ZipOutputStream(java.io.BufferedOutputStream(bridge, 256 * 1024)).use { zos ->
                     zos.setLevel(Deflater.BEST_SPEED)
                     val buf = ByteArray(128 * 1024)
                     for (f in files) {
                         val entryName = uniqueEntryName(f.name, used)
+                        // Photos, videos, APKs, archives are compressed already: store them (no CPU spent)
+                        zos.setLevel(if (isAlreadyCompressed(f.name)) Deflater.NO_COMPRESSION else Deflater.BEST_SPEED)
                         zos.putNextEntry(ZipEntry(entryName))
                         activeFileId = f.id
                         activeSent = 0L
@@ -757,6 +769,15 @@ private class StreamingZipContent(
         }
     }
 }
+
+private val COMPRESSED_EXT = setOf(
+    "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif",
+    "mp4", "mkv", "mov", "webm", "3gp", "avi", "mp3", "m4a", "aac", "ogg", "opus", "flac",
+    "zip", "rar", "7z", "gz", "xz", "bz2", "apk", "aab", "jar", "pdf", "docx", "xlsx", "pptx", "odt"
+)
+
+internal fun isAlreadyCompressed(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase() in COMPRESSED_EXT
 
 private class ChannelOutputStream(private val channel: ByteWriteChannel) : OutputStream() {
     private val single = ByteArray(1)

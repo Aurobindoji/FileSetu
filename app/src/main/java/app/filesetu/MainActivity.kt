@@ -109,7 +109,9 @@ class MainActivity : ComponentActivity() {
         AppContainer.init(this)
         AppContainer.updater.checkOncePerDay()
         publishShareShortcut()
-        handleIncomingIntent(intent)
+        // Only on a fresh start: after rotation or recreation the same share intent comes back and
+        // would stage its files a second time
+        if (savedInstanceState == null) handleIncomingIntent(intent)
 
         setContent {
             val settings by AppContainer.settings.settings.collectAsState()
