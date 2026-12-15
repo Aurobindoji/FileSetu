@@ -347,7 +347,7 @@ class TransferServer(
                 delete("/api/outbox") {
                     if (!call.isAuthed()) return@delete call.respond(HttpStatusCode.Unauthorized)
                     transferRepo.touchActivity()
-                    transferRepo.clearOutbox()
+                    transferRepo.clearOutbox(onlyDownloaded = call.request.queryParameters["done"] == "1")
                     call.respond(HttpStatusCode.OK)
                 }
 

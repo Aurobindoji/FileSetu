@@ -270,6 +270,18 @@ h3 { margin: 0; font-size: 16px; font-weight: 700; }
 .ext-tag.xls { background: var(--ok-bg); color: var(--ok); }
 .ext-tag.img { background: var(--warn-bg); color: var(--warn); }
 .row-actions { display: flex; gap: 6px; align-items: center; }
+.row-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.row-head .row-name { flex: 1; }
+.row-head .btn { flex-shrink: 0; }
+.row-path { overflow-wrap: anywhere; word-break: break-word; }
+.browser-note {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  margin-bottom: 10px; padding: 10px 12px;
+  border: 1px solid var(--warn); border-radius: 12px;
+  background: var(--warn-bg); color: var(--text); font-size: 13px; line-height: 1.45;
+}
+.browser-note-txt { flex: 1; min-width: 200px; }
+.browser-note-actions { display: flex; gap: 6px; }
 
 .bar {
   height: 6px;

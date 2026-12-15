@@ -36,6 +36,9 @@
       copied: "✓ कॉपी हुआ",
       dlBtn: "डाउनलोड",
       dlAgain: "फिर डाउनलोड",
+      browserNote: "⚠ फ़ाइल browser को दे दी गई है। अगर वह Downloads में नहीं दिखे, तो browser की download सूची खोलें: Brave, Chrome या Edge कभी-कभी इसे 'असुरक्षित download' कहकर रोक देते हैं। वहाँ 'Keep / रखें' दबाएँ।",
+      browserNoteOk: "समझ गया",
+      browserNoteNever: "फिर न दिखाएँ",
       dlNow: "⬇ अभी डाउनलोड करें",
       dlWait: "डाउनलोड के लिए तैयार",
       dlProgress: "डाउनलोड हो रहा है",
@@ -110,6 +113,9 @@
       copied: "✓ Copied",
       dlBtn: "Download",
       dlAgain: "Download again",
+      browserNote: "⚠ The file was handed to your browser. If it is not in your Downloads, open the browser's download list: Brave, Chrome or Edge sometimes hold it back as an \"insecure download\". Choose \"Keep\" there.",
+      browserNoteOk: "Got it",
+      browserNoteNever: "Don't show again",
       dlNow: "⬇ Download Now",
       dlWait: "Ready to download",
       dlProgress: "Downloading",
@@ -447,7 +453,8 @@
   function renderState(s) {
     renderOutboxInPlace(s.outbox || []);
     $("#zip").classList.toggle("hidden", (s.outbox || []).length < 2);
-    $("#clearOutboxBtn").classList.toggle("hidden", (s.outbox || []).length === 0);
+    // Clear removes only downloaded files, so show it only when there is one
+    $("#clearOutboxBtn").classList.toggle("hidden", !(s.outbox || []).some(f => f.downloadedCount > 0 && !f.transferring));
     $("#clearReceivedBtn").classList.toggle("hidden", (s.received || []).length === 0);
     $("#clearNotesBtn").classList.toggle("hidden", (s.notes || []).length === 0);
 
@@ -517,12 +524,11 @@
         row.className = "row";
         row.dataset.outId = f.id;
         row.innerHTML = `<div class="row-info">
-          <div class="row-name"></div>
+          <div class="row-head"><div class="row-name"></div><button class="btn small" type="button"></button></div>
           <div class="sub row-path hidden"></div>
           <div class="sub row-status"></div>
           <div class="bar hidden"><i></i></div>
-        </div>
-        <button class="btn small" type="button"></button>`;
+        </div>`;
         container.appendChild(row);
       }
       if (container.children[idx] !== row) {
@@ -598,6 +604,23 @@
     }, 700);
   }
 
+  // Browsers may hold back a download from this plain-http page (Brave: "insecure download" → Keep).
+  const BROWSER_NOTE_KEY = "filesetu.browserNote.off";
+  function showBrowserNote() {
+    try { if (localStorage.getItem(BROWSER_NOTE_KEY) === "1") return; } catch {}
+    const box = $("#browserNote");
+    box.querySelector(".browser-note-txt").textContent = T("browserNote");
+    $("#browserNoteOk").textContent = T("browserNoteOk");
+    $("#browserNoteNever").textContent = T("browserNoteNever");
+    box.classList.remove("hidden");
+  }
+  $("#zip").addEventListener("click", () => showBrowserNote());
+  $("#browserNoteOk").onclick = () => $("#browserNote").classList.add("hidden");
+  $("#browserNoteNever").onclick = () => {
+    try { localStorage.setItem(BROWSER_NOTE_KEY, "1"); } catch {}
+    $("#browserNote").classList.add("hidden");
+  };
+
   function downloadOutboxFile(id) {
     const f = (lastState?.outbox || []).find(x => x.id === id);
     if (!f || dlState[id]?.active) return;
@@ -608,6 +631,7 @@
     if (f.size > 300 * 1024 * 1024) {
       const a = document.createElement("a");
       a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+      showBrowserNote();
       return;
     }
 
@@ -635,6 +659,7 @@
         const a = document.createElement("a");
         a.href = blobUrl; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+        showBrowserNote();
         dlState[id] = { active: false, pct: 100, loaded: f.size, total: f.size, speed: "", done: true, err: false };
         renderOutboxInPlace(lastState?.outbox || []);
         scheduleStateResync();
@@ -658,7 +683,8 @@
   });
 
   $("#clearOutboxBtn").onclick = async () => {
-    const r = await fetch("/api/outbox", { method: "DELETE" }).catch(() => null);
+    // Only files already downloaded; files still waiting (or downloading) stay in the list
+    const r = await fetch("/api/outbox?done=1", { method: "DELETE" }).catch(() => null);
     if (r && r.status === 401) showLogin(T("pinAgain"));
   };
   $("#clearReceivedBtn").onclick = async () => {

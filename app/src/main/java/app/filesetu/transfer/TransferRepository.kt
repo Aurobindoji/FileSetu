@@ -177,9 +177,13 @@ class TransferRepository(
         emitSse("state")
     }
 
-    fun clearOutbox() {
-        val paths = _state.value.outbox.mapNotNull { it.stagedFilePath }
-        _state.update { it.copy(outbox = emptyList()) }
+    /** [onlyDownloaded]: the PC page's Clear removes only files already downloaded and keeps the ones still waiting. */
+    fun clearOutbox(onlyDownloaded: Boolean = false) {
+        val gone = _state.value.outbox.filter { !onlyDownloaded || (it.downloadedCount > 0 && !it.transferring) }
+        if (gone.isEmpty()) return
+        val goneIds = gone.map { it.id }.toSet()
+        val paths = gone.mapNotNull { it.stagedFilePath }
+        _state.update { s -> s.copy(outbox = s.outbox.filter { it.id !in goneIds }) }
         if (paths.isNotEmpty()) {
             scope.launch(Dispatchers.IO) {
                 paths.forEach { runCatching { File(it).delete() } }
