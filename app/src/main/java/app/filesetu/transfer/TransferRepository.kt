@@ -1,10 +1,7 @@
 package app.filesetu.transfer
 
-import android.content.Context
-import android.net.Uri
-import app.filesetu.core.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,418 +9,267 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
+import java.io.InputStream
 import java.security.SecureRandom
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
+/** The phone's files, as the server needs them. The app's version is `AndroidFiles`. */
+interface FileAccess {
+    /** The file at [uri] from byte [offset] on, or null when it cannot be opened. */
+    fun open(uri: String, offset: Long): InputStream?
+    fun newSink(name: String): Sink
+    fun freeBytes(): Long
+
+    /** The row is gone: delete its private copy, give back the permission. */
+    fun release(file: OutFile)
+
+    /** Files that other apps shared, copied so that they stay readable. */
+    fun stage(uri: String, mimeHint: String?): OutFile
+    fun describe(uri: String): OutFile
+    fun clearStaged()
+}
+
+/** A place for one small text, e.g. a preference. */
+interface TextStore {
+    fun read(): String?
+    fun write(text: String)
+}
+
+/** Everything about transfers that the screens, the notifications and the PC page show. */
 class TransferRepository(
-    private val ctx: Context,
+    private val files: FileAccess,
+    private val history: TextStore,
     private val scope: CoroutineScope,
+    /** Runs on while the phone sleeps and does not jump when the clock is set. */
+    private val uptime: () -> Long,
 ) {
-    private val prefs = ctx.getSharedPreferences(SettingsRepository.PREFS_NAME, Context.MODE_PRIVATE)
     private val rng = SecureRandom()
-
     private val _state = MutableStateFlow(TransferUiState())
     val state: StateFlow<TransferUiState> = _state.asStateFlow()
 
-    /** Instant SSE push channel ("state" or "mb"). */
-    private val _sseEvents = MutableSharedFlow<String>(
-        extraBufferCapacity = 32,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
-    val sseEvents: SharedFlow<String> = _sseEvents.asSharedFlow()
+    private val _changes = MutableSharedFlow<Unit>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Tells the PC pages that there is something new. */
+    val changes: SharedFlow<Unit> = _changes.asSharedFlow()
+
+    val uploads = UploadDesk(files::newSink, uptime) { publishIncoming() }
 
     @Volatile
-    var sessionToken: String = ""
-        private set
+    private var lastActivity = uptime()
 
-    @Volatile
-    var lastActivityMs: Long = System.currentTimeMillis()
-        private set
-
-    /** Concurrent-safe map of active PC -> Phone uploads. */
-    private val activeIncoming = ConcurrentHashMap<String, IncomingProgress>()
-
-    /** One-time approved upload request IDs -> expiry epoch ms. */
-    private val approvedUploadIds = ConcurrentHashMap<String, Long>()
-
-    init {
-        scope.launch(Dispatchers.IO) {
-            FileStorage.cleanupStagedDir(ctx)
-            val history = loadHistory()
-            _state.update { it.copy(received = history) }
-        }
+    /** Old private copies must be gone before new ones are made in the same folder. */
+    private val ready = scope.launch(start = CoroutineStart.DEFAULT) {
+        files.clearStaged()
+        val old = readHistory()
+        _state.update { it.copy(received = it.received + old) }
     }
 
-    fun emitSse(event: String = "state") {
-        _sseEvents.tryEmit(event)
+    private fun change(f: (TransferUiState) -> TransferUiState) {
+        _state.update(f)
+        _changes.tryEmit(Unit)
     }
 
-    /**
-     * Only call on real user actions (login, upload, download, ZIP, notes) — NEVER on
-     * passive state reads or SSE keepalives, so the 15-minute idle auto-stop works accurately!
-     */
-    fun touchActivity() {
-        lastActivityMs = System.currentTimeMillis()
+    /** For settings that the PC page shows too. */
+    fun poke() {
+        _changes.tryEmit(Unit)
     }
 
-    fun onServerStarted(port: Int, https: Boolean = false) {
-        val pin = "%04d".format(rng.nextInt(10_000))
-        sessionToken = UUID.randomUUID().toString()
-        touchActivity()
-        _state.update {
+    private fun newId() = UUID.randomUUID().toString().take(8)
+
+    // ---- server
+
+    /** Only for what the user does, never for a page that just listens: the idle stop counts from here. */
+    fun touch() {
+        lastActivity = uptime()
+    }
+
+    fun idleMs(): Long = uptime() - lastActivity
+
+    fun serverStarting() = change { it.copy(starting = true, error = "") }
+
+    fun serverStarted(port: Int, https: Boolean, fingerprint: String) {
+        touch()
+        change {
             it.copy(
-                running = true,
-                port = port,
-                https = https,
-                pin = pin,
-                statusLine = "",
-            )
-        }
-        emitSse("state")
-    }
-
-    /** New PIN while the server keeps running (after many wrong PINs); logged-in PCs stay logged in. */
-    fun rotatePin() {
-        if (!_state.value.running) return
-        val pin = "%04d".format(rng.nextInt(10_000))
-        _state.update { it.copy(pin = pin) }
-        emitSse("state")
-    }
-
-    fun onServerStopped() {
-        sessionToken = ""
-        activeIncoming.clear()
-        approvedUploadIds.clear()
-        val pending = _state.value.pendingUploads
-        pending.forEach { it.decision.complete(false) }
-        _state.update {
-            it.copy(
-                running = false,
-                https = false,
-                pin = "",
-                statusLine = "",
-                incoming = null,
-                pendingUploads = emptyList(),
+                running = true, starting = false, port = port, https = https, fingerprint = fingerprint,
+                pin = PinGuard.newPin(rng), statusLine = "", error = "", pcs = emptyList(),
             )
         }
     }
 
-    fun setStatusLine(line: String) {
-        _state.update { it.copy(statusLine = line) }
+    suspend fun serverStopped(error: String = "") {
+        uploads.clear()
+        val before = _state.getAndUpdate {
+            it.copy(
+                running = false, starting = false, https = false, fingerprint = "", pin = "", statusLine = "",
+                error = error, incoming = null, pendingUploads = emptyList(), pcs = emptyList(),
+            )
+        }
+        before.pendingUploads.forEach { it.decision.complete(false) }
+        _changes.tryEmit(Unit)
     }
 
-    // ---- Outbox (Phone -> PC) ----
+    /** After many wrong PINs. PCs that are connected stay connected. */
+    fun rotatePin() = change { if (it.running) it.copy(pin = PinGuard.newPin(rng)) else it }
 
-    fun stageAndAddSharedUris(
-        uris: List<Uri>,
-        hintMime: String?,
-        linkedText: String = "",
-        onDone: (Int) -> Unit = {},
-    ) {
+    fun login(label: String, ip: String): String {
+        val token = ByteArray(24).also(rng::nextBytes).joinToString("") { "%02x".format(it) }
+        touch()
+        // The oldest go first: a page that logs in again and again must not fill the list.
+        change { it.copy(pcs = (it.pcs + PcSession(token, label, ip, System.currentTimeMillis())).takeLast(10)) }
+        return token
+    }
+
+    fun session(token: String?): PcSession? =
+        token?.let { t -> _state.value.pcs.firstOrNull { PinGuard.same(it.token, t) } }
+
+    /** Every PC has to enter the (new) PIN again. */
+    fun disconnectAll() {
+        scope.launch { uploads.clear() }
+        change { it.copy(pcs = emptyList(), pin = if (it.running) PinGuard.newPin(rng) else "") }
+    }
+
+    fun status(line: String) = change { it.copy(statusLine = line) }
+
+    // ---- phone -> PC
+
+    fun addShared(uris: List<String>, mimeHint: String?, text: String = "") {
         if (uris.isEmpty()) return
-        _state.update { it.copy(stagingCount = it.stagingCount + uris.size) }
-        scope.launch(Dispatchers.IO) {
-            val added = mutableListOf<OutFile>()
-            for (u in uris) {
-                added += FileStorage.stageSharedUri(ctx, u, hintMime)
-            }
-            val trimmedNote = linkedText.trim()
-            val linkedFile = added.firstOrNull()
-            val extraNote = if (trimmedNote.isNotEmpty()) {
-                TextNote(
-                    id = UUID.randomUUID().toString().take(8),
-                    text = trimmedNote,
-                    fromPc = false,
-                    time = System.currentTimeMillis(),
-                    sourcePath = linkedFile?.sourcePath.orEmpty(),
-                    linkedOutboxId = linkedFile?.id,
-                )
-            } else null
-
-            _state.update { s ->
-                val existingUris = s.outbox.mapTo(HashSet()) { it.uri }
-                val fresh = added.filter { existingUris.add(it.uri) }
-                s.copy(
-                    stagingCount = (s.stagingCount - uris.size).coerceAtLeast(0),
-                    outbox = fresh + s.outbox,
-                    notes = if (extraNote != null) (listOf(extraNote) + s.notes).take(MAX_NOTES) else s.notes,
-                )
-            }
-            touchActivity()
-            emitSse("state")
-            onDone(added.size)
-        }
-    }
-
-    fun addPickedUris(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        scope.launch(Dispatchers.IO) {
-            val resolved = uris.map { FileStorage.resolvePickedUri(ctx, it) }
-            _state.update { s ->
-                val existing = s.outbox.mapTo(HashSet()) { it.uri }
-                val fresh = resolved.filter { existing.add(it.uri) }
-                s.copy(outbox = fresh + s.outbox)
-            }
-            touchActivity()
-            emitSse("state")
-        }
-    }
-
-    fun removeOutbox(id: String) {
-        var removedPath: String? = null
-        _state.update { s ->
-            removedPath = s.outbox.firstOrNull { it.id == id }?.stagedFilePath
-            s.copy(outbox = s.outbox.filterNot { it.id == id })
-        }
-        removedPath?.let { path -> scope.launch(Dispatchers.IO) { runCatching { File(path).delete() } } }
-        emitSse("state")
-    }
-
-    /** [onlyDownloaded]: the PC page's Clear removes only files already downloaded and keeps the ones still waiting. */
-    fun clearOutbox(onlyDownloaded: Boolean = false) {
-        val gone = _state.value.outbox.filter { !onlyDownloaded || (it.downloadedCount > 0 && !it.transferring) }
-        if (gone.isEmpty()) return
-        val goneIds = gone.map { it.id }.toSet()
-        val paths = gone.mapNotNull { it.stagedFilePath }
-        _state.update { s -> s.copy(outbox = s.outbox.filter { it.id !in goneIds }) }
-        if (paths.isNotEmpty()) {
-            scope.launch(Dispatchers.IO) {
-                paths.forEach { runCatching { File(it).delete() } }
+        change { it.copy(stagingCount = it.stagingCount + uris.size) }
+        scope.launch {
+            ready.join()
+            val linked = text.trim()
+            uris.forEachIndexed { i, uri ->
+                // One by one: with many large files the first ones are ready for the PC early.
+                val file = runCatching { files.stage(uri, mimeHint) }.getOrNull()
+                change { s ->
+                    val note = if (i == 0 && linked.isNotEmpty()) {
+                        TextNote(newId(), linked, false, System.currentTimeMillis(), file?.sourcePath.orEmpty(), file?.id)
+                    } else null
+                    s.copy(
+                        stagingCount = (s.stagingCount - 1).coerceAtLeast(0),
+                        outbox = listOfNotNull(file) + s.outbox,
+                        notes = (listOfNotNull(note) + s.notes).take(MAX_NOTES),
+                    )
+                }
+                touch()
             }
         }
-        emitSse("state")
     }
 
-    /**
-     * A download may come as one stream or as several Range streams (resume, download managers
-     * with parallel parts). [OutFile.sentBytes] adds up the bytes of ALL streams of one download;
-     * a new download starts when no stream is active (a resume from [startOffset] counts the
-     * bytes before it as already received). It counts as downloaded once, when its last stream
-     * ends with the whole size delivered.
-     */
-    fun onOutboxStreamStart(id: String, startOffset: Long = 0L) {
-        touchActivity()
-        _state.update { s ->
-            s.copy(outbox = s.outbox.map {
-                if (it.id == id) it.copy(
-                    activeStreams = it.activeStreams + 1,
-                    transferring = true,
-                    sentBytes = if (it.activeStreams == 0) startOffset.coerceAtLeast(0L) else it.sentBytes,
-                ) else it
-            })
+    fun addPicked(uris: List<String>) {
+        scope.launch {
+            val picked = uris.map { files.describe(it) }
+            touch()
+            change { s ->
+                val have = s.outbox.mapTo(HashSet()) { it.uri }
+                s.copy(outbox = picked.filter { have.add(it.uri) } + s.outbox)
+            }
         }
-        emitSse("state")
     }
 
-    fun onOutboxStreamProgress(id: String, deltaBytes: Long) {
-        if (deltaBytes <= 0L) return
-        touchActivity()
-        _state.update { s ->
-            s.copy(outbox = s.outbox.map {
-                if (it.id == id) it.copy(transferring = true, sentBytes = it.sentBytes + deltaBytes) else it
-            })
-        }
-        emitSse("state")
+    fun removeOutbox(id: String) = dropOutbox { it.id == id }
+
+    /** The PC page's "Clear" keeps the files that are still waiting. */
+    fun clearOutbox(onlyDownloaded: Boolean = false) =
+        dropOutbox { !onlyDownloaded || (it.downloadedCount > 0 && !it.transferring) }
+
+    private fun dropOutbox(which: (OutFile) -> Boolean) {
+        val before = _state.getAndUpdate { s -> s.copy(outbox = s.outbox.filterNot(which)) }
+        _changes.tryEmit(Unit)
+        val gone = before.outbox.filter(which)
+        if (gone.isNotEmpty()) scope.launch { gone.forEach { runCatching { files.release(it) } } }
     }
 
-    fun onOutboxStreamEnd(id: String, completed: Boolean, deltaBytes: Long) {
-        touchActivity()
-        val now = System.currentTimeMillis()
-        _state.update { s ->
-            s.copy(outbox = s.outbox.map {
-                if (it.id != id) it else outboxAfterStreamEnd(it, completed, deltaBytes, now)
-            })
-        }
-        emitSse("state")
+    private fun changeFile(id: String, f: (OutFile) -> OutFile) {
+        touch()
+        change { s -> s.copy(outbox = s.outbox.map { if (it.id == id) f(it) else it }) }
     }
 
-    // ---- Incoming Uploads & Approval (PC -> Phone) ----
+    fun streamStarted(id: String, from: Long) = changeFile(id) { it.streamStarted(from) }
+    fun streamMoved(id: String, delta: Long) = changeFile(id) { it.copy(sentBytes = it.sentBytes + delta) }
+    fun streamEnded(id: String, delta: Long, completed: Boolean) =
+        changeFile(id) { it.streamEnded(delta, completed, System.currentTimeMillis()) }
 
-    fun requestUploadApproval(name: String, size: Long): PendingUpload {
-        val req = PendingUpload(
-            id = UUID.randomUUID().toString().take(10),
-            name = name,
-            size = size,
-            createdAt = System.currentTimeMillis(),
-        )
-        _state.update { it.copy(pendingUploads = it.pendingUploads + req) }
+    fun markMissing(id: String) = changeFile(id) { it.copy(missing = true) }
+
+    // ---- PC -> phone
+
+    fun askUser(files: List<UploadFile>, from: String): PendingUpload {
+        touch()
+        val req = PendingUpload(newId(), files, from)
+        change { it.copy(pendingUploads = it.pendingUploads + req) }
         return req
     }
 
-    fun resolveUploadApproval(id: String, accept: Boolean) {
-        val req = _state.value.pendingUploads.firstOrNull { it.id == id }
-        _state.update { it.copy(pendingUploads = it.pendingUploads.filterNot { p -> p.id == id }) }
-        if (accept) {
-            pruneExpiredApprovals()
-            approvedUploadIds[id] = System.currentTimeMillis() + APPROVAL_TTL_MS
-            touchActivity()
-        }
-        req?.decision?.complete(accept)
+    fun answer(id: String, accept: Boolean) {
+        val req = _state.value.pendingUploads.firstOrNull { it.id == id } ?: return
+        change { s -> s.copy(pendingUploads = s.pendingUploads.filterNot { it.id == id }) }
+        if (accept) touch()
+        req.decision.complete(accept)
     }
 
-    fun cancelUploadApproval(id: String) {
-        val req = _state.value.pendingUploads.firstOrNull { it.id == id }
-        _state.update { it.copy(pendingUploads = it.pendingUploads.filterNot { p -> p.id == id }) }
-        req?.decision?.complete(false)
-    }
-
-    fun consumeApproval(reqId: String?): Boolean {
-        if (reqId.isNullOrBlank()) return false
-        pruneExpiredApprovals()
-        val exp = approvedUploadIds.remove(reqId) ?: return false
-        return exp >= System.currentTimeMillis()
-    }
-
-    private fun pruneExpiredApprovals() {
-        val now = System.currentTimeMillis()
-        approvedUploadIds.entries.removeIf { it.value < now }
-    }
-
-    fun startIncoming(name: String, total: Long): String {
-        val id = UUID.randomUUID().toString().take(8)
-        activeIncoming[id] = IncomingProgress(id, name, 0L, total)
-        publishIncomingSnapshot()
-        return id
-    }
-
-    fun updateIncoming(id: String, received: Long) {
-        touchActivity()
-        activeIncoming.computeIfPresent(id) { _, cur -> cur.copy(received = received) }
-        publishIncomingSnapshot()
-    }
-
-    fun endIncoming(id: String) {
-        activeIncoming.remove(id)
-        publishIncomingSnapshot()
-    }
-
-    private fun publishIncomingSnapshot() {
-        val values = activeIncoming.values.toList()
-        val snap = when {
-            values.isEmpty() -> null
-            values.size == 1 -> values.first()
-            else -> IncomingProgress(
-                id = "multi",
-                name = "${values.first().name} (+${values.size - 1})",
-                received = values.sumOf { it.received },
-                total = values.sumOf { it.total.coerceAtLeast(0L) },
-            )
-        }
-        _state.update { it.copy(incoming = snap) }
-        emitSse("state")
+    private fun publishIncoming() {
+        val now = uploads.progress()
+        if (now != null) touch()
+        change { it.copy(incoming = now) }
     }
 
     fun addReceived(file: InFile) {
-        touchActivity()
-        var snapshot: List<InFile> = emptyList()
-        _state.update { s ->
-            snapshot = (listOf(file) + s.received).take(MAX_HISTORY)
-            s.copy(received = snapshot)
-        }
-        scope.launch(Dispatchers.IO) { saveHistory(snapshot) }
-        emitSse("state")
+        touch()
+        change { it.copy(received = (listOf(file) + it.received).take(MAX_HISTORY)) }
+        scope.launch { saveHistory() }
     }
 
     fun clearReceived() {
-        _state.update { it.copy(received = emptyList()) }
-        scope.launch(Dispatchers.IO) { saveHistory(emptyList()) }
-        emitSse("state")
+        change { it.copy(received = emptyList()) }
+        scope.launch { saveHistory() }
     }
 
-    // ---- Two-Way Text / Link Notes ----
+    // ---- text, both ways
 
-    fun addNote(text: String, fromPc: Boolean): TextNote? {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return null
-        touchActivity()
-        val note = TextNote(
-            id = UUID.randomUUID().toString().take(8),
-            text = trimmed,
-            fromPc = fromPc,
-            time = System.currentTimeMillis(),
-        )
-        _state.update { s -> s.copy(notes = (listOf(note) + s.notes).take(MAX_NOTES)) }
-        emitSse("state")
-        return note
+    fun addNote(text: String, fromPc: Boolean): Boolean {
+        val t = text.trim().ifEmpty { return false }
+        touch()
+        change { it.copy(notes = (listOf(TextNote(newId(), t, fromPc, System.currentTimeMillis())) + it.notes).take(MAX_NOTES)) }
+        return true
     }
 
-    fun deleteNote(id: String) {
-        touchActivity()
-        _state.update { s -> s.copy(notes = s.notes.filterNot { it.id == id }) }
-        emitSse("state")
-    }
+    fun deleteNote(id: String) = change { s -> s.copy(notes = s.notes.filterNot { it.id == id }) }
+    fun clearNotes() = change { it.copy(notes = emptyList()) }
 
-    fun clearNotes() {
-        touchActivity()
-        _state.update { it.copy(notes = emptyList()) }
-        emitSse("state")
-    }
+    // ---- history of received files; the format of version 1.0
 
-    // ---- History Persistence (Compatible with existing "history" SharedPreferences JSON) ----
-
-    private fun loadHistory(): List<InFile> {
-        val raw = prefs.getString(KEY_HISTORY, null) ?: return emptyList()
-        val out = mutableListOf<InFile>()
-        runCatching {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                runCatching {
-                    val o = arr.getJSONObject(i)
-                    out += InFile(
-                        name = o.getString("name"),
-                        uri = Uri.parse(o.getString("uri")),
-                        size = o.getLong("size"),
-                        time = o.getLong("time"),
-                    )
-                }
-            }
+    private fun readHistory(): List<InFile> = runCatching {
+        val arr = JSONArray(history.read() ?: return emptyList())
+        (0 until arr.length()).mapNotNull { i ->
+            runCatching {
+                val o = arr.getJSONObject(i)
+                InFile(o.getString("name"), o.getString("uri"), o.getLong("size"), o.getLong("time"))
+            }.getOrNull()
         }
-        return out
-    }
+    }.getOrDefault(emptyList())
 
-    private fun saveHistory(list: List<InFile>) {
+    @Synchronized
+    private fun saveHistory() {
         val arr = JSONArray()
-        for (f in list) {
-            arr.put(
-                JSONObject()
-                    .put("name", f.name)
-                    .put("uri", f.uri.toString())
-                    .put("size", f.size)
-                    .put("time", f.time)
-            )
+        // Read here, not by the caller: of two saves the later one must win.
+        for (f in _state.value.received) {
+            arr.put(JSONObject().put("name", f.name).put("uri", f.uri).put("size", f.size).put("time", f.time))
         }
-        prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
+        history.write(arr.toString())
     }
+
+    fun freeBytes(): Long = files.freeBytes()
+    fun open(file: OutFile, offset: Long): InputStream? = runCatching { files.open(file.uri, offset) }.getOrNull()
 
     companion object {
-        /** (streams left, bytes so far, counts as one finished download) after one stream ends */
-        internal fun streamEnd(size: Long, activeStreams: Int, sentBytes: Long, deltaBytes: Long, completed: Boolean): Triple<Int, Long, Boolean> {
-            val left = (activeStreams - 1).coerceAtLeast(0)
-            val sent = sentBytes + deltaBytes.coerceAtLeast(0L)
-            val whole = if (size > 0L) sent >= size else completed
-            return Triple(left, if (size > 0L) sent.coerceAtMost(size) else sent, left == 0 && whole)
-        }
-
-        internal fun outboxAfterStreamEnd(f: OutFile, completed: Boolean, deltaBytes: Long, now: Long): OutFile {
-            val (left, sent, done) = streamEnd(f.size, f.activeStreams, f.sentBytes, deltaBytes, completed)
-            return f.copy(
-                activeStreams = left,
-                transferring = left > 0,
-                sentBytes = sent,
-                downloadedCount = if (done) f.downloadedCount + 1 else f.downloadedCount,
-                lastDownloadedAt = if (done) now else f.lastDownloadedAt,
-            )
-        }
-
-        private const val KEY_HISTORY = "history"
         private const val MAX_HISTORY = 200
         private const val MAX_NOTES = 50
-        private const val APPROVAL_TTL_MS = 5 * 60_000L
     }
 }

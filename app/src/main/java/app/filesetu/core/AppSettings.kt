@@ -1,32 +1,15 @@
 package app.filesetu.core
 
 import android.content.Context
-import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-
-enum class AppLang(val key: String) {
-    HI("hi"),
-    EN("en");
-
-    companion object {
-        fun fromKey(v: String?): AppLang = if (v == "en") EN else HI
-    }
-}
 
 enum class ThemeMode(val key: String) {
-    SYSTEM("system"),
-    LIGHT("light"),
-    DARK("dark");
-
-    companion object {
-        fun fromKey(v: String?): ThemeMode = entries.firstOrNull { it.key == v } ?: SYSTEM
-    }
+    SYSTEM("system"), LIGHT("light"), DARK("dark")
 }
 
-enum class BgStyle(val key: String, val labelHi: String, val labelEn: String) {
+enum class BgStyle(val key: String, val hi: String, val en: String) {
     CIRCLES("circles", "गोले", "Circles"),
     RINGS("rings", "रिंग्स", "Rings"),
     MESH("mesh", "मेश", "Mesh"),
@@ -41,8 +24,7 @@ enum class BgStyle(val key: String, val labelHi: String, val labelEn: String) {
     RANDOM("random", "रैंडम", "Random");
 
     companion object {
-        val animatedStyles: List<BgStyle> = entries.filter { it != NONE && it != RANDOM }
-        fun fromKey(v: String?): BgStyle = entries.firstOrNull { it.key == v } ?: CIRCLES
+        val animated: List<BgStyle> = entries - NONE - RANDOM
     }
 }
 
@@ -53,122 +35,68 @@ data class AppSettings(
     val pureBlack: Boolean = true,
     val bgStyle: BgStyle = BgStyle.CIRCLES,
     val bgParallax: Boolean = true,
-    val batteryAlertHiddenForever: Boolean = false,
-    val batteryAlertHiddenDay: String = "",
+    val batteryHiddenForever: Boolean = false,
+    val batteryHiddenDay: String = "",
     val showMbOnPc: Boolean = true,
     val askBeforeReceiving: Boolean = true,
     val useHttps: Boolean = false,
+    /** Look for a new version on GitHub once a day: the app's only use of the internet. */
+    val autoUpdateCheck: Boolean = true,
+    /** Holi, Diwali ... launcher icons. Some home screens drop the app's icon when it changes. */
+    val festivalIcons: Boolean = true,
 ) {
-    fun shouldShowBatteryAlert(isBatteryOptimized: Boolean): Boolean {
-        if (!isBatteryOptimized) return false
-        if (batteryAlertHiddenForever) return false
-        if (batteryAlertHiddenDay == Formatters.todayKey()) return false
-        return true
-    }
-
-    fun isBatteryAlertDismissed(): Boolean =
-        batteryAlertHiddenForever || batteryAlertHiddenDay == Formatters.todayKey()
+    val batteryHintHidden: Boolean get() = batteryHiddenForever || batteryHiddenDay == Formatters.todayKey()
 }
 
+/** The settings, in the preferences file and with the keys of every earlier version. */
 class SettingsRepository(context: Context) {
-    private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
-
     val current: AppSettings get() = _settings.value
 
-    private fun load(): AppSettings = AppSettings(
-        lang = AppLang.fromKey(prefs.getString(KEY_LANG, "hi")),
-        themeMode = ThemeMode.fromKey(prefs.getString(KEY_THEME_MODE, "system")),
-        dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true),
-        pureBlack = prefs.getBoolean(KEY_PURE_BLACK, true),
-        bgStyle = BgStyle.fromKey(prefs.getString(KEY_BG_STYLE, "circles")),
-        bgParallax = prefs.getBoolean(KEY_BG_PARALLAX, true),
-        batteryAlertHiddenForever = prefs.getBoolean(KEY_BATTERY_FOREVER, false),
-        batteryAlertHiddenDay = prefs.getString(KEY_BATTERY_DAY, "") ?: "",
-        showMbOnPc = prefs.getBoolean(KEY_SHOW_MB_ON_PC, true),
-        askBeforeReceiving = prefs.getBoolean(KEY_ASK_BEFORE_RECEIVING, true),
-        useHttps = prefs.getBoolean(KEY_USE_HTTPS, false),
-    )
-
-    fun setLang(lang: AppLang) {
-        prefs.edit().putString(KEY_LANG, lang.key).apply()
-        _settings.update { it.copy(lang = lang) }
+    private fun load(): AppSettings {
+        val d = AppSettings()
+        fun text(k: String) = prefs.getString(k, null)
+        return AppSettings(
+            lang = AppLang.fromKey(text("lang")),
+            themeMode = ThemeMode.entries.firstOrNull { it.key == text("theme_mode") } ?: d.themeMode,
+            dynamicColor = prefs.getBoolean("dynamic_color", d.dynamicColor),
+            pureBlack = prefs.getBoolean("pure_black", d.pureBlack),
+            bgStyle = BgStyle.entries.firstOrNull { it.key == text("bg_style") } ?: d.bgStyle,
+            bgParallax = prefs.getBoolean("bg_parallax", d.bgParallax),
+            batteryHiddenForever = prefs.getBoolean("battery_alert_forever", false),
+            batteryHiddenDay = text("battery_alert_day").orEmpty(),
+            showMbOnPc = prefs.getBoolean("show_mb_on_pc", d.showMbOnPc),
+            askBeforeReceiving = prefs.getBoolean("ask_before_receiving", d.askBeforeReceiving),
+            useHttps = prefs.getBoolean("use_https", d.useHttps),
+            autoUpdateCheck = prefs.getBoolean("auto_update_check", d.autoUpdateCheck),
+            festivalIcons = prefs.getBoolean("festival_icons", d.festivalIcons),
+        )
     }
 
-    fun setThemeMode(mode: ThemeMode) {
-        prefs.edit().putString(KEY_THEME_MODE, mode.key).apply()
-        _settings.update { it.copy(themeMode = mode) }
-    }
-
-    fun setDynamicColor(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
-        _settings.update { it.copy(dynamicColor = enabled) }
-    }
-
-    fun setPureBlack(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_PURE_BLACK, enabled).apply()
-        _settings.update { it.copy(pureBlack = enabled) }
-    }
-
-    fun setBgStyle(style: BgStyle) {
-        prefs.edit().putString(KEY_BG_STYLE, style.key).apply()
-        _settings.update { it.copy(bgStyle = style) }
-    }
-
-    fun setBgParallax(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_BG_PARALLAX, enabled).apply()
-        _settings.update { it.copy(bgParallax = enabled) }
-    }
-
-    fun hideBatteryAlertToday() {
-        val today = Formatters.todayKey()
-        prefs.edit().putString(KEY_BATTERY_DAY, today).apply()
-        _settings.update { it.copy(batteryAlertHiddenDay = today) }
-    }
-
-    fun hideBatteryAlertForever() {
-        prefs.edit().putBoolean(KEY_BATTERY_FOREVER, true).apply()
-        _settings.update { it.copy(batteryAlertHiddenForever = true) }
-    }
-
-    fun resetBatteryAlert() {
+    @Synchronized
+    fun update(change: AppSettings.() -> AppSettings) {
+        val s = current.change()
         prefs.edit()
-            .putBoolean(KEY_BATTERY_FOREVER, false)
-            .putString(KEY_BATTERY_DAY, "")
+            .putString("lang", s.lang.key)
+            .putString("theme_mode", s.themeMode.key)
+            .putBoolean("dynamic_color", s.dynamicColor)
+            .putBoolean("pure_black", s.pureBlack)
+            .putString("bg_style", s.bgStyle.key)
+            .putBoolean("bg_parallax", s.bgParallax)
+            .putBoolean("battery_alert_forever", s.batteryHiddenForever)
+            .putString("battery_alert_day", s.batteryHiddenDay)
+            .putBoolean("show_mb_on_pc", s.showMbOnPc)
+            .putBoolean("ask_before_receiving", s.askBeforeReceiving)
+            .putBoolean("use_https", s.useHttps)
+            .putBoolean("auto_update_check", s.autoUpdateCheck)
+            .putBoolean("festival_icons", s.festivalIcons)
             .apply()
-        _settings.update { it.copy(batteryAlertHiddenForever = false, batteryAlertHiddenDay = "") }
-    }
-
-    fun setShowMbOnPc(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SHOW_MB_ON_PC, enabled).apply()
-        _settings.update { it.copy(showMbOnPc = enabled) }
-    }
-
-    fun setAskBeforeReceiving(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_ASK_BEFORE_RECEIVING, enabled).apply()
-        _settings.update { it.copy(askBeforeReceiving = enabled) }
-    }
-
-    fun setUseHttps(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_USE_HTTPS, enabled).apply()
-        _settings.update { it.copy(useHttps = enabled) }
+        _settings.value = s
     }
 
     companion object {
-        const val PREFS_NAME = "filesetu"
-        private const val KEY_LANG = "lang"
-        private const val KEY_THEME_MODE = "theme_mode"
-        private const val KEY_DYNAMIC_COLOR = "dynamic_color"
-        private const val KEY_PURE_BLACK = "pure_black"
-        private const val KEY_BG_STYLE = "bg_style"
-        private const val KEY_BG_PARALLAX = "bg_parallax"
-        private const val KEY_BATTERY_FOREVER = "battery_alert_forever"
-        private const val KEY_BATTERY_DAY = "battery_alert_day"
-        private const val KEY_SHOW_MB_ON_PC = "show_mb_on_pc"
-        private const val KEY_ASK_BEFORE_RECEIVING = "ask_before_receiving"
-        private const val KEY_USE_HTTPS = "use_https"
+        const val PREFS = "filesetu"
     }
 }

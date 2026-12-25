@@ -19,9 +19,9 @@
         android:name=".FileSetuApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="FileSetu"
+        android:label="${appLabel}"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/FileSetu">
 
         <activity
             android:name=".MainActivity"
@@ -29,29 +29,16 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <!-- Single-item share from WhatsApp, Telegram, Scanners, Gallery, File Managers -->
-            <intent-filter android:label="FileSetu">
+            <intent-filter android:label="${appLabel}">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-                <data android:mimeType="video/*" />
-                <data android:mimeType="audio/*" />
-                <data android:mimeType="text/plain" />
-                <data android:mimeType="text/*" />
-                <data android:mimeType="application/pdf" />
-                <data android:mimeType="application/*" />
                 <data android:mimeType="*/*" />
             </intent-filter>
 
             <!-- Multi-item share from WhatsApp, Telegram, Scanners, Gallery, File Managers -->
-            <intent-filter android:label="FileSetu">
+            <intent-filter android:label="${appLabel}">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-                <data android:mimeType="video/*" />
-                <data android:mimeType="audio/*" />
-                <data android:mimeType="text/*" />
-                <data android:mimeType="application/pdf" />
-                <data android:mimeType="application/*" />
                 <data android:mimeType="*/*" />
             </intent-filter>
 
@@ -145,7 +132,7 @@
 
         <receiver
             android:name=".FestivalReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
@@ -161,7 +148,7 @@
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="app.filesetu.files"
+            android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

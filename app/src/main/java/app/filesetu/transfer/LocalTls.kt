@@ -1,17 +1,16 @@
 package app.filesetu.transfer
 
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.math.BigInteger
-import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.ServerSocket
 import java.net.Socket
-import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.Signature
 import java.security.cert.CertificateFactory
@@ -22,329 +21,203 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 
 /**
- * Zero-dependency RFC 5280 X.509 v3 self-signed ECDSA (P-256 / SHA256withECDSA) certificate
- * builder and TLS-terminating TCP tunnel for local HTTPS file transfers on Android (API 26+).
+ * The phone's own certificate for HTTPS (self-signed, P-256). It is kept from start to start, so
+ * the browser's "Advanced > Proceed" is needed only once and [fingerprint] can be compared.
  */
-object LocalTls {
-    private val utcFmt: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'", Locale.US).withZone(ZoneOffset.UTC)
+class TlsIdentity(private val key: PrivateKey, val certificate: X509Certificate) {
+    /** The first bytes of the SHA-256, the way browsers write it. */
+    val fingerprint: String = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+        .take(6).joinToString(":") { "%02X".format(it) }
 
-    data class TlsMaterial(
-        val keyPair: KeyPair,
-        val certificate: X509Certificate,
-        val sslContext: SSLContext,
-    )
-
-    fun createSelfSignedTls(ipAddresses: Collection<String> = emptyList()): TlsMaterial {
-        val kpg = KeyPairGenerator.getInstance("EC")
-        kpg.initialize(ECGenParameterSpec("secp256r1"), SecureRandom())
-        val keyPair = kpg.generateKeyPair()
-
-        val certDer = buildSelfSignedX509Der(keyPair, ipAddresses)
-        val cf = CertificateFactory.getInstance("X.509")
-        val cert = cf.generateCertificate(ByteArrayInputStream(certDer)) as X509Certificate
-        cert.verify(keyPair.public)
-
-        val pass = "filesetu".toCharArray()
+    fun context(): SSLContext {
         val ks = KeyStore.getInstance("PKCS12").apply {
-            load(null, pass)
-            setKeyEntry("filesetu", keyPair.private, pass, arrayOf(cert))
+            load(null, PASS)
+            setKeyEntry(ALIAS, key, PASS, arrayOf(certificate))
         }
-        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
-            init(ks, pass)
+        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(ks, PASS) }
+        return SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, SecureRandom()) }
+    }
+
+    private fun save(file: File) {
+        val ks = KeyStore.getInstance("PKCS12").apply {
+            load(null, PASS)
+            setKeyEntry(ALIAS, key, PASS, arrayOf(certificate))
         }
-        val sslCtx = SSLContext.getInstance("TLS").apply {
-            init(kmf.keyManagers, null, SecureRandom())
-        }
-        return TlsMaterial(keyPair, cert, sslCtx)
+        file.parentFile?.mkdirs()
+        file.outputStream().use { ks.store(it, PASS) }
     }
 
-    private fun buildSelfSignedX509Der(keyPair: KeyPair, ipAddresses: Collection<String>): ByteArray {
-        val now = Instant.now()
-        val notBefore = now.minusSeconds(24L * 3600L) // -1 day for clock skew safety
-        val notAfter = now.plusSeconds(820L * 24L * 3600L) // ~2.2 years (within Chrome/Edge limits)
+    companion object {
+        private const val ALIAS = "filesetu"
 
-        val serialBytes = ByteArray(8).also { SecureRandom().nextBytes(it) }
-        val serial = BigInteger(1, serialBytes).let { if (it == BigInteger.ZERO) BigInteger.ONE else it }
+        /** PKCS12 wants one; what protects the file is the app's private folder. */
+        private val PASS = "filesetu".toCharArray()
 
-        // ecdsa-with-SHA256 (1.2.840.10045.4.3.2) — per RFC 5758, parameters MUST be omitted
-        val sigAlgSeq = derSeq(derOid(intArrayOf(1, 2, 840, 10045, 4, 3, 2)))
-
-        val dnName = derSeq(
-            derSet(derSeq(derOid(intArrayOf(2, 5, 4, 3)), derUtf8("FileSetu Local"))),
-            derSet(derSeq(derOid(intArrayOf(2, 5, 4, 10)), derUtf8("FileSetu"))),
-        )
-
-        val validity = derSeq(
-            derUtcTime(utcFmt.format(notBefore)),
-            derUtcTime(utcFmt.format(notAfter)),
-        )
-
-        val extensions = derTag(
-            0xA3, // [3] EXPLICIT
-            derSeq(
-                // BasicConstraints (2.5.29.19), critical = true, CA = false
-                derSeq(
-                    derOid(intArrayOf(2, 5, 29, 19)),
-                    derBoolean(true),
-                    derOctetString(derSeq()),
-                ),
-                // KeyUsage (2.5.29.15), critical = true, digitalSignature (bit 0 -> 0x80, 7 unused bits)
-                derSeq(
-                    derOid(intArrayOf(2, 5, 29, 15)),
-                    derBoolean(true),
-                    derOctetString(derBitString(byteArrayOf(0x80.toByte()), unusedBits = 7)),
-                ),
-                // ExtendedKeyUsage (2.5.29.37): serverAuth (1.3.6.1.5.5.7.3.1)
-                derSeq(
-                    derOid(intArrayOf(2, 5, 29, 37)),
-                    derOctetString(derSeq(derOid(intArrayOf(1, 3, 6, 1, 5, 5, 7, 3, 1)))),
-                ),
-                // SubjectAlternativeName (2.5.29.17): localhost + filesetu.local + 127.0.0.1 + active LAN/Hotspot IPs
-                derSeq(
-                    derOid(intArrayOf(2, 5, 29, 17)),
-                    derOctetString(buildSanExtensionValue(ipAddresses)),
-                ),
-            ),
-        )
-
-        val tbs = derSeq(
-            derTag(0xA0, derInteger(BigInteger.valueOf(2))), // Version v3 (2)
-            derInteger(serial),
-            sigAlgSeq,
-            dnName, // issuer
-            validity,
-            dnName, // subject
-            keyPair.public.encoded, // already DER SubjectPublicKeyInfo
-            extensions,
-        )
-
-        val sig = Signature.getInstance("SHA256withECDSA").apply {
-            initSign(keyPair.private)
-            update(tbs)
-        }.sign()
-
-        return derSeq(
-            tbs,
-            sigAlgSeq,
-            derBitString(sig, unusedBits = 0),
-        )
-    }
-
-    private fun buildSanExtensionValue(ipAddresses: Collection<String>): ByteArray {
-        val entries = mutableListOf<ByteArray>()
-        entries += derTag(0x82, "localhost".toByteArray(Charsets.US_ASCII)) // dNSName [2]
-        entries += derTag(0x82, "filesetu.local".toByteArray(Charsets.US_ASCII))
-
-        val uniqueIps = LinkedHashSet<String>()
-        uniqueIps += "127.0.0.1"
-        ipAddresses.forEach { raw ->
-            val trimmed = raw.trim()
-            if (trimmed.isNotEmpty()) uniqueIps += trimmed
-        }
-        for (ip in uniqueIps) {
-            val octets = parseIpv4Octets(ip) ?: continue
-            entries += derTag(0x87, octets) // iPAddress [7]
-        }
-        return derSeq(*entries.toTypedArray())
-    }
-
-    private fun parseIpv4Octets(ip: String): ByteArray? {
-        val parts = ip.split('.')
-        if (parts.size != 4) return null
-        val out = ByteArray(4)
-        for (i in 0 until 4) {
-            val n = parts[i].toIntOrNull() ?: return null
-            if (n !in 0..255) return null
-            out[i] = n.toByte()
-        }
-        return out
-    }
-
-    // ---- Minimal DER Encoders ----
-
-    private fun derLength(len: Int): ByteArray {
-        if (len < 128) return byteArrayOf(len.toByte())
-        val bytes = mutableListOf<Byte>()
-        var rem = len
-        while (rem > 0) {
-            bytes.add(0, (rem and 0xFF).toByte())
-            rem = rem ushr 8
-        }
-        val out = ByteArray(1 + bytes.size)
-        out[0] = (0x80 or bytes.size).toByte()
-        bytes.forEachIndexed { idx, b -> out[idx + 1] = b }
-        return out
-    }
-
-    private fun derTag(tag: Int, content: ByteArray): ByteArray {
-        val len = derLength(content.size)
-        val out = ByteArray(1 + len.size + content.size)
-        out[0] = tag.toByte()
-        System.arraycopy(len, 0, out, 1, len.size)
-        System.arraycopy(content, 0, out, 1 + len.size, content.size)
-        return out
-    }
-
-    private fun derSeq(vararg items: ByteArray): ByteArray {
-        val buf = ByteArrayOutputStream()
-        for (i in items) buf.write(i)
-        return derTag(0x30, buf.toByteArray())
-    }
-
-    private fun derSet(vararg items: ByteArray): ByteArray {
-        val buf = ByteArrayOutputStream()
-        for (i in items) buf.write(i)
-        return derTag(0x31, buf.toByteArray())
-    }
-
-    private fun derInteger(v: BigInteger): ByteArray = derTag(0x02, v.toByteArray())
-
-    private fun derBoolean(v: Boolean): ByteArray = derTag(0x01, byteArrayOf(if (v) 0xFF.toByte() else 0x00))
-
-    private fun derOctetString(data: ByteArray): ByteArray = derTag(0x04, data)
-
-    private fun derBitString(data: ByteArray, unusedBits: Int): ByteArray {
-        val content = ByteArray(1 + data.size)
-        content[0] = unusedBits.toByte()
-        System.arraycopy(data, 0, content, 1, data.size)
-        return derTag(0x03, content)
-    }
-
-    private fun derUtf8(s: String): ByteArray = derTag(0x0C, s.toByteArray(Charsets.UTF_8))
-
-    private fun derUtcTime(s: String): ByteArray = derTag(0x17, s.toByteArray(Charsets.US_ASCII))
-
-    private fun derOid(arcs: IntArray): ByteArray {
-        val buf = ByteArrayOutputStream()
-        buf.write(arcs[0] * 40 + arcs[1])
-        for (i in 2 until arcs.size) {
-            var v = arcs[i]
-            val stack = ByteArray(5)
-            var count = 0
-            stack[count++] = (v and 0x7F).toByte()
-            v = v ushr 7
-            while (v > 0) {
-                stack[count++] = ((v and 0x7F) or 0x80).toByte()
-                v = v ushr 7
+        /** The certificate in [file], or a new one when there is none or it ends within a month. */
+        fun loadOrCreate(file: File, addresses: Collection<String>): TlsIdentity {
+            runCatching {
+                val ks = KeyStore.getInstance("PKCS12").apply { file.inputStream().use { load(it, PASS) } }
+                val cert = ks.getCertificate(ALIAS) as X509Certificate
+                if (cert.notAfter.toInstant().isAfter(Instant.now().plusSeconds(30 * DAY))) {
+                    return TlsIdentity(ks.getKey(ALIAS, PASS) as PrivateKey, cert)
+                }
             }
-            for (j in count - 1 downTo 0) buf.write(stack[j].toInt())
+            return create(addresses).also { runCatching { it.save(file) } }
         }
-        return derTag(0x06, buf.toByteArray())
+
+        const val DAY = 86_400L
+
+        fun create(addresses: Collection<String>): TlsIdentity {
+            val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+            val now = Instant.now()
+            val algorithm = Der.seq(Der.oid(1, 2, 840, 10045, 4, 3, 2)) // ecdsa-with-SHA256
+            val name = Der.seq(
+                Der.set(Der.seq(Der.oid(2, 5, 4, 3), Der.utf8("FileSetu Local"))),
+                Der.set(Der.seq(Der.oid(2, 5, 4, 10), Der.utf8("FileSetu"))),
+            )
+            val names = listOf("localhost", "filesetu.local").map { Der.tag(0x82, it.toByteArray()) } +
+                (listOf("127.0.0.1") + addresses).distinct().mapNotNull(::ipv4).map { Der.tag(0x87, it) }
+            val yes = Der.tag(0x01, byteArrayOf(-1))
+            val body = Der.seq(
+                Der.tag(0xA0, Der.integer(BigInteger.valueOf(2))), // version 3
+                Der.integer(BigInteger(63, SecureRandom()).add(BigInteger.ONE)),
+                algorithm,
+                name,
+                Der.seq(Der.time(now.minusSeconds(DAY)), Der.time(now.plusSeconds(820 * DAY))),
+                name,
+                pair.public.encoded,
+                Der.tag(0xA3, Der.seq(
+                    Der.seq(Der.oid(2, 5, 29, 19), yes, Der.octets(Der.seq())), // not a CA
+                    Der.seq(Der.oid(2, 5, 29, 15), yes, Der.octets(Der.bits(byteArrayOf(0x80.toByte()), 7))), // signs only
+                    Der.seq(Der.oid(2, 5, 29, 37), Der.octets(Der.seq(Der.oid(1, 3, 6, 1, 5, 5, 7, 3, 1)))), // a server
+                    Der.seq(Der.oid(2, 5, 29, 17), Der.octets(Der.seq(*names.toTypedArray()))),
+                )),
+            )
+            val sign = Signature.getInstance("SHA256withECDSA").apply { initSign(pair.private); update(body) }.sign()
+            val der = Der.seq(body, algorithm, Der.bits(sign, 0))
+            val cert = CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(der)) as X509Certificate
+            cert.verify(pair.public)
+            return TlsIdentity(pair.private, cert)
+        }
+
+        private fun ipv4(s: String): ByteArray? {
+            val p = s.split('.').map { it.toIntOrNull()?.takeIf { n -> n in 0..255 } ?: return null }
+            return if (p.size == 4) ByteArray(4) { p[it].toByte() } else null
+        }
+    }
+}
+
+/** The few DER forms a certificate needs. */
+private object Der {
+    private val utc = DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'", Locale.US).withZone(ZoneOffset.UTC)
+
+    fun tag(tag: Int, content: ByteArray): ByteArray {
+        val n = content.size
+        val length = if (n < 128) byteArrayOf(n.toByte()) else {
+            val b = BigInteger.valueOf(n.toLong()).toByteArray().dropWhile { it == 0.toByte() }.toByteArray()
+            byteArrayOf((0x80 or b.size).toByte()) + b
+        }
+        return byteArrayOf(tag.toByte()) + length + content
+    }
+
+    private fun join(parts: Array<out ByteArray>) = parts.fold(ByteArray(0)) { a, b -> a + b }
+    fun seq(vararg parts: ByteArray) = tag(0x30, join(parts))
+    fun set(vararg parts: ByteArray) = tag(0x31, join(parts))
+    fun integer(v: BigInteger) = tag(0x02, v.toByteArray())
+    fun octets(b: ByteArray) = tag(0x04, b)
+    fun bits(b: ByteArray, unused: Int) = tag(0x03, byteArrayOf(unused.toByte()) + b)
+    fun utf8(s: String) = tag(0x0C, s.toByteArray())
+    fun time(t: Instant) = tag(0x17, utc.format(t).toByteArray())
+
+    fun oid(vararg arcs: Int): ByteArray {
+        val out = ArrayList<Byte>()
+        for (arc in listOf(arcs[0] * 40 + arcs[1]) + arcs.drop(2)) {
+            val groups = generateSequence(arc) { (it ushr 7).takeIf { v -> v > 0 } }.map { it and 0x7F }.toList().reversed()
+            groups.forEachIndexed { i, g -> out += (if (i < groups.lastIndex) g or 0x80 else g).toByte() }
+        }
+        return tag(0x06, out.toByteArray())
     }
 }
 
 /**
- * Lightweight TLS-terminating TCP reverse proxy:
- * accepts HTTPS connections on `0.0.0.0:<publicPort>` and pipes raw HTTP/1.1 + SSE + Range
- * traffic cleanly to Ktor CIO bound strictly on `127.0.0.1:<internalPort>`.
+ * Takes HTTPS connections on [port] and passes their plain content to the web server, which only
+ * listens on the phone itself at [innerPort].
  */
-class HttpsTunnelServer(
-    private val publicPort: Int,
-    private val internalPort: Int,
-    private val sslContext: SSLContext,
-) {
-    private val running = AtomicBoolean(false)
-    private var serverSocket: SSLServerSocket? = null
-    private var executor: ExecutorService? = null
-    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
+class TlsTunnel(private val port: Int, private val innerPort: Int, private val tls: SSLContext) {
+    private val pool = Executors.newCachedThreadPool { Thread(it, "FileSetu-TLS").apply { isDaemon = true } }
+    private val open = ConcurrentHashMap.newKeySet<Socket>()
+
+    /** Port of the inner connection -> address of the PC behind it. */
+    private val clients = ConcurrentHashMap<Int, String>()
+
+    @Volatile private var server: SSLServerSocket? = null
+
+    fun clientOf(innerClientPort: Int): String? = clients[innerClientPort]
 
     fun start() {
-        if (!running.compareAndSet(false, true)) return
-        val factory = sslContext.serverSocketFactory
-        val srv = (factory.createServerSocket(publicPort, 64, InetAddress.getByName("0.0.0.0")) as SSLServerSocket).apply {
-            reuseAddress = true
-            val preferred = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
-            if (preferred.isNotEmpty()) enabledProtocols = preferred.toTypedArray()
-        }
-        serverSocket = srv
-        val pool = Executors.newCachedThreadPool { r ->
-            Thread(r, "FileSetu-TLS").apply { isDaemon = true }
-        }
-        executor = pool
-
+        val s = tls.serverSocketFactory.createServerSocket(port, 64) as SSLServerSocket
+        s.enabledProtocols = s.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+        server = s
         pool.execute {
-            while (running.get() && !srv.isClosed) {
-                val client = try {
-                    srv.accept() as SSLSocket
-                } catch (_: Throwable) {
-                    if (!running.get()) break
-                    continue
-                }
-                pool.execute { handleClient(client, pool) }
+            while (!s.isClosed) {
+                val client = runCatching { s.accept() as SSLSocket }.getOrNull() ?: continue
+                runCatching { pool.execute { serve(client) } }.onFailure { client.close() }
             }
         }
     }
 
-    private fun handleClient(client: SSLSocket, pool: ExecutorService) {
-        activeSockets += client
-        var upstream: Socket? = null
+    private fun serve(client: SSLSocket) {
+        var inner: Socket? = null
         try {
+            open += client
             client.tcpNoDelay = true
-            client.soTimeout = 15_000
+            client.soTimeout = 15_000 // for the handshake; later a quiet live connection is normal
             client.startHandshake()
-            client.soTimeout = 0 // Allow long-lived SSE / large downloads without idle socket timeout
-
-            val up = Socket("127.0.0.1", internalPort).apply {
-                tcpNoDelay = true
-            }
-            upstream = up
-            activeSockets += up
-
-            val cIn = client.inputStream
-            val cOut = client.outputStream
-            val uIn = up.inputStream
-            val uOut = up.outputStream
-
-            val reverseJob = pool.submit {
-                pump(uIn, cOut, flushEveryChunk = true)
+            client.soTimeout = 0
+            val up = Socket(InetAddress.getByName("127.0.0.1"), innerPort).also { inner = it }
+            open += up
+            up.tcpNoDelay = true
+            clients[up.localPort] = client.inetAddress.hostAddress.orEmpty()
+            val back = pool.submit {
+                copy(up.getInputStream(), client.outputStream)
                 runCatching { client.close() }
             }
-            pump(cIn, uOut, flushEveryChunk = true)
+            copy(client.inputStream, up.getOutputStream())
             runCatching { up.shutdownOutput() }
-            runCatching { reverseJob.get() }
-        } catch (_: Throwable) {
-            // Normal client disconnect or browser rejecting untrusted self-signed cert before Proceed
+            runCatching { back.get() }
+        } catch (_: Exception) {
+            // The browser left, or refused the certificate until the user says "Proceed".
         } finally {
-            activeSockets.remove(client)
-            runCatching { client.close() }
-            upstream?.let {
-                activeSockets.remove(it)
-                runCatching { it.close() }
+            for (s in listOfNotNull(client, inner)) {
+                open -= s
+                runCatching { s.close() }
             }
+            inner?.let { clients.remove(it.localPort) }
         }
     }
 
-    private fun pump(input: InputStream, output: OutputStream, flushEveryChunk: Boolean) {
+    private fun copy(from: InputStream, to: OutputStream) {
         val buf = ByteArray(64 * 1024)
-        try {
-            while (running.get()) {
-                val n = input.read(buf)
+        runCatching {
+            while (true) {
+                val n = from.read(buf)
                 if (n < 0) break
-                output.write(buf, 0, n)
-                if (flushEveryChunk) output.flush()
+                to.write(buf, 0, n)
+                to.flush()
             }
-        } catch (_: Throwable) {
-            // Peer closed socket
         }
     }
 
     fun stop() {
-        if (!running.compareAndSet(true, false)) return
-        runCatching { serverSocket?.close() }
-        serverSocket = null
-        activeSockets.forEach { runCatching { it.close() } }
-        activeSockets.clear()
-        runCatching { executor?.shutdownNow() }
-        executor = null
+        runCatching { server?.close() }
+        open.forEach { runCatching { it.close() } }
+        pool.shutdownNow()
     }
 }

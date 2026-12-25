@@ -4,136 +4,117 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FileSetu</title>
-  <link rel="stylesheet" href="/web/styles.css?v=1.0.11">
+  <link rel="stylesheet" href="/web/styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="logo">FileSetu</span>
       <span id="device" class="device"></span>
-      <span id="connPill" class="conn-pill hidden"></span>
+      <span id="conn" class="conn" role="status" hidden></span>
     </div>
-    <div class="top-actions">
-      <button id="soundBtn" class="pill-btn" type="button" title="Toggle alert chime">🔔</button>
-      <button id="themeBtn" class="pill-btn" type="button"></button>
-      <button id="langBtn" class="pill-btn" type="button"></button>
+    <div class="actions">
+      <button id="soundBtn" class="pill" type="button"></button>
+      <button id="themeBtn" class="pill" type="button"></button>
+      <button id="langBtn" class="pill" type="button"></button>
     </div>
   </header>
 
-  <!-- PIN Login Screen -->
-  <section id="login" class="login-wrap">
-    <div class="card login-card">
-      <h2 data-t="loginTitle">फ़ोन पर दिख रहा 4-अंकीय PIN लिखें</h2>
-      <p class="sub" data-t="loginSub">FileSetu ऐप में दिख रहे 4 अंक यहाँ डालें</p>
+  <section id="login" class="login" hidden>
+    <form id="loginForm" class="card">
+      <h2 data-t="loginTitle"></h2>
+      <p class="sub" data-t="loginSub"></p>
       <div class="pin-row">
-        <input id="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="one-time-code" placeholder="0000">
-        <button id="go" class="btn" type="button" data-t="connect">जुड़ें</button>
+        <input id="pin" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="0000" aria-label="PIN">
+        <button class="btn" type="submit" data-t="connect"></button>
       </div>
-      <div id="loginMsg" class="err-msg"></div>
-    </div>
+      <div id="loginMsg" class="err login-msg" role="alert"></div>
+    </form>
   </section>
 
-  <!-- Main Workspace -->
-  <main id="app" class="container hidden">
-    <!-- Animated Incoming File Alert Banner (Phone -> PC) -->
-    <div id="incomingBanner" class="incoming-banner hidden" role="alert">
-      <div class="incoming-icon">📥</div>
-      <div class="incoming-body">
-        <div id="incomingTitle" class="incoming-title"></div>
-        <div id="incomingFiles" class="incoming-files"></div>
+  <main id="app" hidden>
+    <div id="banner" class="banner" role="alert" hidden>
+      <div class="banner-icon" aria-hidden="true">📥</div>
+      <div class="grow">
+        <div id="bannerTitle" class="banner-title"></div>
+        <div id="bannerFiles" class="sub"></div>
       </div>
-      <div class="incoming-actions">
-        <button id="incomingDlBtn" class="btn small" type="button"></button>
-        <button id="incomingDismiss" class="btn small ghost" type="button" aria-label="Dismiss">✕</button>
-      </div>
+      <button id="bannerGet" class="btn small" type="button" data-t="dlNow"></button>
+      <button id="bannerClose" class="btn small ghost" type="button" data-label="close">✕</button>
     </div>
 
-    <div class="grid-2">
-      <!-- Left: Send to Phone -->
+    <div class="grid">
       <section class="card">
-        <div class="card-head">
-          <h3 data-t="sendTitle">⬆ मोबाइल को भेजें</h3>
-          <button id="clearQueueBtn" class="btn small ghost hidden" type="button" data-t="clearDone">पूर्ण साफ़ करें</button>
+        <div class="head">
+          <h3 data-t="sendTitle"></h3>
+          <button id="clearQueue" class="btn small ghost" type="button" data-t="clearDone" hidden></button>
         </div>
-        <div id="drop" class="dropzone" tabindex="0">
-          <div class="drop-main" data-t="dropMain">फ़ाइलें यहाँ खींचकर छोड़ें</div>
-          <div class="sub" data-t="dropSub">या यहाँ क्लिक करके चुनें (एक साथ कई फ़ाइलें)</div>
-          <input id="picker" type="file" multiple hidden>
-        </div>
+        <button id="drop" class="drop" type="button">
+          <b data-t="dropMain"></b>
+          <span class="sub" data-t="dropSub"></span>
+        </button>
+        <input id="picker" type="file" multiple hidden>
         <div id="queue" class="list"></div>
+        <div id="incoming" class="list"></div>
+        <div class="head second">
+          <h3 data-t="receivedTitle"></h3>
+          <button id="clearReceived" class="btn small ghost" type="button" data-t="clear" hidden></button>
+        </div>
+        <div id="received" class="list"></div>
       </section>
 
-      <!-- Right: From Phone + Sent to Phone -->
       <section class="card">
-        <div class="card-head">
-          <h3 data-t="fromPhoneTitle">⬇ मोबाइल से लें</h3>
-          <div class="row-actions">
-            <a id="zip" class="btn small ghost hidden" href="/api/zip" data-t="dlZip">सभी ZIP में</a>
-            <button id="clearOutboxBtn" class="btn small ghost hidden" type="button" data-t="clearList">साफ़ करें</button>
+        <div class="head">
+          <h3 data-t="fromPhone"></h3>
+          <div class="actions">
+            <a id="zip" class="btn small ghost" href="/api/zip" download data-t="zip" hidden></a>
+            <button id="clearOutbox" class="btn small ghost" type="button" data-t="clearGot" hidden></button>
           </div>
         </div>
-        <div id="browserNote" class="browser-note hidden" role="status">
-          <div class="browser-note-txt"></div>
-          <div class="browser-note-actions">
-            <button id="browserNoteOk" class="btn small" type="button"></button>
-            <button id="browserNoteNever" class="btn small ghost" type="button"></button>
-          </div>
+        <div id="hint" class="hint" role="status" hidden>
+          <span class="grow" data-t="hint"></span>
+          <button id="hintOk" class="btn small" type="button" data-t="gotIt"></button>
+          <button id="hintNever" class="btn small ghost" type="button" data-t="never"></button>
         </div>
         <div id="outbox" class="list"></div>
 
-        <div class="card-head sub-head">
-          <h3 data-t="receivedTitle">मोबाइल को भेजी जा चुकी</h3>
-          <button id="clearReceivedBtn" class="btn small ghost hidden" type="button" data-t="clearList">साफ़ करें</button>
+        <div class="head second">
+          <h3 data-t="notesTitle"></h3>
+          <button id="clearNotes" class="btn small ghost" type="button" data-t="clear" hidden></button>
         </div>
-        <div id="liveIncoming"></div>
-        <div id="received" class="list"></div>
+        <textarea id="text" rows="3" data-ph="notePh"></textarea>
+        <div class="actions note-bar">
+          <button id="sendText" class="btn" type="button" data-t="sendNote"></button>
+          <span class="sub" data-t="ctrlEnter"></span>
+        </div>
+        <div id="notes" class="list"></div>
       </section>
     </div>
 
-    <!-- Two-way Text / Link Notes -->
-    <section class="card">
-      <div class="card-head">
-        <h3 data-t="notesTitle">टेक्स्ट / लिंक (दोनों तरफ़)</h3>
-        <button id="clearNotesBtn" class="btn small ghost hidden" type="button" data-t="clearList">साफ़ करें</button>
-      </div>
-      <textarea id="txt" rows="3" data-tp="notePlaceholder"></textarea>
-      <div class="note-bar">
-        <button id="sendTxt" class="btn" type="button" data-t="sendToPhone">मोबाइल को भेजें</button>
-        <span class="sub" data-t="ctrlEnter">Ctrl+Enter से भी भेज सकते हैं</span>
-      </div>
-      <div id="notes" class="list"></div>
-    </section>
-
-    <!-- Measurement Book (MB) Register (Privacy Gated) -->
-    <section id="mbSection" class="card">
-      <div class="card-head wrap">
-        <h3 data-t="mbTitle">📒 माप-पुस्तिका (MB) लेन-देन रजिस्टर</h3>
-        <div class="mb-exports">
-          <a id="mbCsv" class="btn small ghost" href="/api/mb/csv">📊 Excel (CSV)</a>
-          <a id="mbPrint" class="btn small" href="/api/mb/report" target="_blank" rel="noopener">🖨 <span data-t="mbPrint">प्रिंट / PDF</span></a>
-          <a id="mbBackup" class="btn small ghost" href="/api/mb/backup.json">💾 JSON</a>
+    <section id="mb" class="card" hidden>
+      <div class="head wrap">
+        <h3 data-t="mbTitle"></h3>
+        <div class="actions wrap">
+          <a id="mbCsv" class="btn small ghost" download>📊 Excel (CSV)</a>
+          <a id="mbPrint" class="btn small" target="_blank" rel="noopener" data-t="mbPrint"></a>
+          <a id="mbBackup" class="btn small ghost" href="/api/mb/backup.json" download>💾 JSON</a>
         </div>
       </div>
-
-      <div class="mb-toolbar">
-        <span id="mbStatIss" class="stat-pill warn"></span>
-        <span id="mbStatRet" class="stat-pill ok"></span>
-        <span id="mbStatTot" class="stat-pill info"></span>
-        <button id="mbFiltIss" class="btn small" type="button" data-t="mbGivenOnly">बाहर (मैंने दी)</button>
-        <button id="mbFiltAll" class="btn small ghost" type="button" data-t="mbAllHist">पूरा इतिहास</button>
-        <select id="mbPicker" class="mb-select"></select>
-        <input id="mbSearch" class="mb-search" type="search" data-tp="mbSearchPh">
+      <div class="actions wrap mb-bar">
+        <span id="mbOut" class="tag warn"></span>
+        <span id="mbIn" class="tag ok"></span>
+        <span id="mbAll" class="tag info"></span>
+        <button id="mbNow" class="btn small" type="button" data-t="mbNow"></button>
+        <button id="mbHist" class="btn small ghost" type="button" data-t="mbHist"></button>
+        <select id="mbPick" data-label="mbTitle"></select>
+        <input id="mbFind" class="grow" type="search" data-ph="mbFind">
       </div>
-
-      <div id="mbBody" class="mb-table-wrap"></div>
+      <div id="mbTable" class="scroll"></div>
     </section>
   </main>
 
-  <!-- Photo / Signature Zoom Modal -->
-  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
-    <img id="modalImg" src="" alt="Preview">
-  </div>
-
-  <script src="/web/app.js?v=1.0.11"></script>
+  <div id="zoom" class="zoom" role="dialog" aria-modal="true" hidden><img id="zoomImg" alt=""></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/web/app.js"></script>
 </body>
 </html>

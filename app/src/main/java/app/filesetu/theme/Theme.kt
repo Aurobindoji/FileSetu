@@ -12,292 +12,117 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import app.filesetu.core.AppLang
 import app.filesetu.core.AppSettings
 import app.filesetu.core.LocalLang
 import app.filesetu.core.ThemeMode
+
+/** A colour with the background and border that go with it. */
+@Immutable
+data class Tone(val fg: Color, val bg: Color, val border: Color)
 
 @Immutable
 data class FsColors(
     val isDark: Boolean,
     val canvas: Color,
-    val cardBg: Color,
-    val cardElevated: Color,
+    val card: Color,
     val cardBorder: Color,
-    val dialogBg: Color,
-    val textPrimary: Color,
-    val textMuted: Color,
-    val accent: Color,
-    val accentContainer: Color,
-    val accentBorder: Color,
+    val dialog: Color,
+    val text: Color,
+    val muted: Color,
     val onAccent: Color,
-    val pillIdleBg: Color,
-    val pillIdleBorder: Color,
-    val pillSelectedBg: Color,
-    val pillSelectedBorder: Color,
-    val pillSelectedText: Color,
-    val success: Color,
-    val successBg: Color,
-    val successBorder: Color,
-    val warning: Color,
-    val warningBg: Color,
-    val warningBorder: Color,
-    val danger: Color,
-    val dangerBg: Color,
-    val dangerBorder: Color,
-    val info: Color,
-    val infoBg: Color,
-    val orange: Color,
-    val orangeBg: Color,
+    val accent: Tone,
+    val success: Tone,
+    val warning: Tone,
+    val danger: Tone,
+    val info: Tone,
+    val orange: Tone,
 )
 
-val LocalFsColors = staticCompositionLocalOf {
-    buildFsColors(FallbackDarkScheme, isDark = true, pureBlack = true)
+private val Dark = darkColorScheme(
+    primary = Color(0xFF9CD67D), onPrimary = Color(0xFF123800),
+    primaryContainer = Color(0xFF205107), onPrimaryContainer = Color(0xFFB7F397),
+    secondary = Color(0xFFBDCBB0), tertiary = Color(0xFFA0CFD0),
+    background = Color(0xFF0A0D0A), onBackground = Color(0xFFE3E7DF),
+    surface = Color(0xFF111511), onSurface = Color(0xFFE3E7DF), onSurfaceVariant = Color(0xFFA5B0A0),
+    outline = Color(0xFF6B7768), outlineVariant = Color(0xFF2E372C),
+)
+private val Light = lightColorScheme(
+    primary = Color(0xFF2E6B1E), onPrimary = Color.White,
+    primaryContainer = Color(0xFFD6F5C4), onPrimaryContainer = Color(0xFF0B2903),
+    secondary = Color(0xFF53634A), tertiary = Color(0xFF1F6A6D),
+    background = Color(0xFFF5F7F3), onBackground = Color(0xFF181D17),
+    surface = Color.White, onSurface = Color(0xFF181D17), onSurfaceVariant = Color(0xFF475244),
+    outline = Color(0xFF747E70), outlineVariant = Color(0xFFC5CFC1),
+)
+
+private fun style(size: Int, line: Int, weight: FontWeight) =
+    TextStyle(fontSize = size.sp, lineHeight = line.sp, fontWeight = weight)
+
+private val Type = Typography(
+    headlineMedium = style(24, 30, FontWeight.Bold),
+    titleLarge = style(20, 26, FontWeight.Bold),
+    titleMedium = style(16, 22, FontWeight.SemiBold),
+    titleSmall = style(14, 20, FontWeight.SemiBold),
+    bodyLarge = style(15, 22, FontWeight.Normal),
+    bodyMedium = style(14, 20, FontWeight.Normal),
+    bodySmall = style(12, 17, FontWeight.Normal),
+    labelLarge = style(14, 18, FontWeight.SemiBold),
+    labelMedium = style(12, 16, FontWeight.Medium),
+    labelSmall = style(11, 15, FontWeight.Medium),
+)
+
+private fun colorsOf(s: ColorScheme, dark: Boolean): FsColors {
+    // The animated background shines through the cards a little.
+    fun tone(fg: Long, bg: Long, border: Long) = Tone(Color(fg), Color(bg).copy(alpha = if (dark) 0.84f else 0.93f), Color(border))
+    val accent = Tone(s.primary, s.primaryContainer.copy(alpha = if (dark) 0.55f else 0.7f), s.primary.copy(alpha = 0.5f))
+    return if (dark) FsColors(
+        true, s.background, s.surface.copy(alpha = 0.8f), s.outlineVariant, s.surface, s.onSurface, s.onSurfaceVariant, s.onPrimary, accent,
+        success = tone(0xFF69DC7E, 0xFF10331A, 0xFF2E8B45),
+        warning = tone(0xFFFFB74D, 0xFF332108, 0xFFD98218),
+        danger = tone(0xFFFF8A84, 0xFF3D1010, 0xFFC62828),
+        info = tone(0xFF7CB4FF, 0xFF10243E, 0xFF3E6FB0),
+        orange = tone(0xFFFF9A57, 0xFF3A1C07, 0xFFB85A1C),
+    ) else FsColors(
+        false, s.background, s.surface.copy(alpha = 0.88f), s.outlineVariant, s.surface, s.onSurface, s.onSurfaceVariant, s.onPrimary, accent,
+        success = tone(0xFF1B7A34, 0xFFE6F6EA, 0xFF7EC98F),
+        warning = tone(0xFFA1490A, 0xFFFFF5E0, 0xFFE5A03B),
+        danger = tone(0xFFC62828, 0xFFFFEBEE, 0xFFE57373),
+        info = tone(0xFF1565C0, 0xFFE8F1FC, 0xFF90B8E8),
+        orange = tone(0xFFC43C0E, 0xFFFFF0E6, 0xFFE8A080),
+    )
 }
 
-private val FallbackDarkScheme = darkColorScheme(
-    primary = Color(0xFF9CD67D),
-    onPrimary = Color(0xFF123800),
-    primaryContainer = Color(0xFF205107),
-    onPrimaryContainer = Color(0xFFB7F397),
-    secondary = Color(0xFFBDCBB0),
-    onSecondary = Color(0xFF283420),
-    secondaryContainer = Color(0xFF3E4A35),
-    onSecondaryContainer = Color(0xFFD9E7CB),
-    tertiary = Color(0xFFA0CFD0),
-    onTertiary = Color(0xFF003738),
-    background = Color(0xFF0A0D0A),
-    onBackground = Color(0xFFE3E7DF),
-    surface = Color(0xFF111511),
-    onSurface = Color(0xFFE3E7DF),
-    surfaceVariant = Color(0xFF1B211B),
-    onSurfaceVariant = Color(0xFFA5B0A0),
-    outline = Color(0xFF3A4438),
-    outlineVariant = Color(0xFF262D25),
-    error = Color(0xFFFFB4AB),
-    errorContainer = Color(0xFF690005),
-    onErrorContainer = Color(0xFFFFDAD6),
-)
-
-private val FallbackLightScheme = lightColorScheme(
-    primary = Color(0xFF2E6B1E),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD6F5C4),
-    onPrimaryContainer = Color(0xFF0B2903),
-    secondary = Color(0xFF53634A),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD6E8C9),
-    onSecondaryContainer = Color(0xFF111F0B),
-    tertiary = Color(0xFF1F6A6D),
-    onTertiary = Color.White,
-    background = Color(0xFFF5F7F3),
-    onBackground = Color(0xFF181D17),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF181D17),
-    surfaceVariant = Color(0xFFE9EFE5),
-    onSurfaceVariant = Color(0xFF475244),
-    outline = Color(0xFF747E70),
-    outlineVariant = Color(0xFFC5CFC1),
-    error = Color(0xFFBA1A1A),
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF410002),
-)
-
-private val MorpheTypography = Typography(
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.3).sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.2).sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.1.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.2.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.2.sp,
-    ),
-)
-
-private fun buildFsColors(scheme: ColorScheme, isDark: Boolean, pureBlack: Boolean): FsColors {
-    val canvas = when {
-        isDark && pureBlack -> Color(0xFF040605)
-        isDark -> scheme.background
-        else -> scheme.background
-    }
-    return if (isDark) {
-        val cardBase = if (pureBlack) Color(0xFF0E120E) else scheme.surface
-        val cardBg = cardBase.copy(alpha = 0.78f)
-        val cardElev = scheme.surfaceVariant.copy(alpha = 0.84f)
-        val accentContainer = scheme.primaryContainer.copy(alpha = 0.52f)
-        FsColors(
-            isDark = true,
-            canvas = canvas,
-            cardBg = cardBg,
-            cardElevated = cardElev,
-            cardBorder = scheme.outlineVariant.copy(alpha = 0.85f),
-            dialogBg = Color(0xFF121612).compositeOver(canvas),
-            textPrimary = scheme.onSurface,
-            textMuted = scheme.onSurfaceVariant,
-            accent = scheme.primary,
-            accentContainer = accentContainer,
-            accentBorder = scheme.primary.copy(alpha = 0.55f),
-            onAccent = scheme.onPrimary,
-            pillIdleBg = cardBase.copy(alpha = 0.72f),
-            pillIdleBorder = scheme.outline.copy(alpha = 0.45f),
-            pillSelectedBg = scheme.primaryContainer.copy(alpha = 0.72f),
-            pillSelectedBorder = scheme.primary.copy(alpha = 0.80f),
-            pillSelectedText = scheme.onPrimaryContainer,
-            success = Color(0xFF69DC7E),
-            successBg = Color(0xFF10331A).copy(alpha = 0.82f),
-            successBorder = Color(0xFF2E8B45),
-            warning = Color(0xFFFFB74D),
-            warningBg = Color(0xFF332108).copy(alpha = 0.84f),
-            warningBorder = Color(0xFFD98218),
-            danger = Color(0xFFFF6E68),
-            dangerBg = Color(0xFF3D1010).copy(alpha = 0.84f),
-            dangerBorder = Color(0xFFC62828),
-            info = Color(0xFF7CB4FF),
-            infoBg = Color(0xFF10243E).copy(alpha = 0.82f),
-            orange = Color(0xFFFF8A3D),
-            orangeBg = Color(0xFF3A1C07).copy(alpha = 0.84f),
-        )
-    } else {
-        FsColors(
-            isDark = false,
-            canvas = canvas,
-            cardBg = scheme.surface.copy(alpha = 0.86f),
-            cardElevated = scheme.surfaceVariant.copy(alpha = 0.90f),
-            cardBorder = scheme.outlineVariant.copy(alpha = 0.90f),
-            dialogBg = scheme.surface,
-            textPrimary = scheme.onSurface,
-            textMuted = scheme.onSurfaceVariant,
-            accent = scheme.primary,
-            accentContainer = scheme.primaryContainer.copy(alpha = 0.65f),
-            accentBorder = scheme.primary.copy(alpha = 0.45f),
-            onAccent = scheme.onPrimary,
-            pillIdleBg = scheme.surface.copy(alpha = 0.84f),
-            pillIdleBorder = scheme.outlineVariant,
-            pillSelectedBg = scheme.primaryContainer.copy(alpha = 0.92f),
-            pillSelectedBorder = scheme.primary.copy(alpha = 0.75f),
-            pillSelectedText = scheme.onPrimaryContainer,
-            success = Color(0xFF1B7A34),
-            successBg = Color(0xFFE6F6EA).copy(alpha = 0.92f),
-            successBorder = Color(0xFF7EC98F),
-            warning = Color(0xFFB45309),
-            warningBg = Color(0xFFFFF5E0).copy(alpha = 0.94f),
-            warningBorder = Color(0xFFE5A03B),
-            danger = Color(0xFFC62828),
-            dangerBg = Color(0xFFFFEBEE).copy(alpha = 0.94f),
-            dangerBorder = Color(0xFFE57373),
-            info = Color(0xFF1565C0),
-            infoBg = Color(0xFFE8F1FC).copy(alpha = 0.92f),
-            orange = Color(0xFFD84315),
-            orangeBg = Color(0xFFFFF0E6).copy(alpha = 0.92f),
-        )
-    }
-}
+val LocalFsColors = staticCompositionLocalOf { colorsOf(Dark, dark = true) }
 
 @Composable
-fun resolveIsDark(mode: ThemeMode): Boolean = when (mode) {
+fun isDark(mode: ThemeMode): Boolean = when (mode) {
     ThemeMode.DARK -> true
     ThemeMode.LIGHT -> false
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
 }
 
 @Composable
-fun FileSetuTheme(
-    settings: AppSettings,
-    content: @Composable () -> Unit,
-) {
-    val isDark = resolveIsDark(settings.themeMode)
+fun FileSetuTheme(settings: AppSettings, content: @Composable () -> Unit) {
+    val dark = isDark(settings.themeMode)
     val ctx = LocalContext.current
-    val baseScheme = when {
-        settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (isDark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+    val scheme = remember(dark, settings.dynamicColor, settings.pureBlack, ctx) {
+        val base = when {
+            settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+            dark -> Dark
+            else -> Light
         }
-        isDark -> FallbackDarkScheme
-        else -> FallbackLightScheme
+        if (dark && settings.pureBlack) base.copy(background = Color.Black, surface = Color(0xFF0E120E)) else base
     }
-    val scheme = if (isDark && settings.pureBlack) {
-        baseScheme.copy(
-            background = Color(0xFF040605),
-            surface = Color(0xFF0E120E),
-        )
-    } else {
-        baseScheme
-    }
-    val fsColors = buildFsColors(scheme, isDark = isDark, pureBlack = settings.pureBlack)
-
-    CompositionLocalProvider(
-        LocalFsColors provides fsColors,
-        LocalLang provides settings.lang,
-    ) {
-        MaterialTheme(
-            colorScheme = scheme,
-            typography = MorpheTypography,
-            content = content,
-        )
+    val colors = remember(scheme, dark) { colorsOf(scheme, dark) }
+    CompositionLocalProvider(LocalFsColors provides colors, LocalLang provides settings.lang) {
+        MaterialTheme(scheme, typography = Type, content = content)
     }
 }
