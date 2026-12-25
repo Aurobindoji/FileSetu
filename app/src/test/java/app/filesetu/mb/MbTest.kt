@@ -195,7 +195,7 @@ class MbTest {
     fun dailyCopies() = runBlocking {
         val m = open()
         m.addRecord(entry("1", "Amit"))
-        open().state.first { it.loaded }
+        // One register at a time, as in the app: two at once would write the same copy together.
         val again = open()
         again.resetPin("nobody") // waits for the loading and the copy that follows it
         // Written on the first start of a day that has something to keep.
