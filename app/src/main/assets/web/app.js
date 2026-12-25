@@ -1,1015 +1,674 @@
+"use strict";
 (() => {
-  const $ = sel => document.querySelector(sel);
+  const $ = id => document.getElementById(id);
 
-  // ---- Localization ----
-  const STR = {
-    hi: {
-      loginTitle: "फ़ोन पर दिख रहा 4-अंकीय PIN लिखें",
-      loginSub: "FileSetu ऐप में दिख रहे 4 अंक यहाँ डालें",
-      connect: "जुड़ें",
-      need4: "कृपया 4 अंकों का PIN लिखें।",
-      badPin: "गलत PIN — फ़ोन की स्क्रीन पर लिखा PIN डालें।",
-      wait: "कई गलत प्रयास हुए — 1 मिनट बाद कोशिश करें।",
-      noContact: "फ़ोन से संपर्क नहीं हो सका।",
-      pinAgain: "सत्र समाप्त हो गया — कृपया PIN दोबारा डालें।",
-      connected: "जुड़ा: ",
-      live: "● लाइव सिंक",
-      reconnecting: "● पुनः जुड़ रहा है...",
-      sendTitle: "⬆ मोबाइल को भेजें",
-      clearDone: "पूर्ण साफ़ करें",
-      clearList: "साफ़ करें",
-      dropMain: "फ़ाइलें यहाँ खींचकर छोड़ें",
-      dropSub: "या यहाँ क्लिक करके चुनें (एक साथ कई फ़ाइलें)",
-      fromPhoneTitle: "⬇ मोबाइल से लें",
-      dlZip: "सभी ZIP में",
-      receivedTitle: "मोबाइल को भेजी जा चुकी",
-      notesTitle: "टेक्स्ट / लिंक (दोनों तरफ़)",
-      notePlaceholder: "नंबर, लिंक या छोटा नोट लिखें / पेस्ट करें...",
-      sendToPhone: "मोबाइल को भेजें",
-      ctrlEnter: "Ctrl+Enter से भी भेज सकते हैं",
-      noOutbox: "फ़ोन से अभी कोई फ़ाइल नहीं चुनी गई।",
-      none: "अभी कोई नहीं।",
-      noNotes: "अभी कोई टेक्स्ट नहीं।",
-      fromPc: "PC से",
-      fromPhoneW: "फ़ोन से",
-      copy: "कॉपी",
-      copied: "✓ कॉपी हुआ",
-      dlBtn: "डाउनलोड",
-      dlAgain: "फिर डाउनलोड",
-      browserNote: "⚠ फ़ाइल browser को दे दी गई है। अगर वह Downloads में नहीं दिखे, तो browser की download सूची खोलें: Brave, Chrome या Edge कभी-कभी इसे 'असुरक्षित download' कहकर रोक देते हैं। वहाँ 'Keep / रखें' दबाएँ।",
-      browserNoteOk: "समझ गया",
-      browserNoteNever: "फिर न दिखाएँ",
-      dlNow: "⬇ अभी डाउनलोड करें",
-      dlWait: "डाउनलोड के लिए तैयार",
-      dlProgress: "डाउनलोड हो रहा है",
-      dlDone: "✓ डाउनलोड हो गया",
-      dlFail: "❌ डाउनलोड विफल",
-      recBadge: "✓ फ़ोन में सेव",
-      receivingLive: "फ़ोन में सेव हो रही है",
-      queued: "कतार में...",
-      waitingApprove: "फ़ोन पर अनुमति की प्रतीक्षा (Accept दबाएँ)...",
-      rejected: "✕ फ़ोन से अस्वीकार किया गया",
-      uploading: "भेजी जा रही है",
-      sentOk: "✓ फ़ोन में सेव हो गई",
-      uploadFail: "❌ भेजने में त्रुटि",
-      cancelled: "रद्द किया गया",
-      cancel: "रद्द",
-      retry: "फिर प्रयास",
-      newFromPhone: n => n === 1 ? "फ़ोन से 1 नई फ़ाइल आई है!" : `फ़ोन से ${n} नई फ़ाइलें आई हैं!`,
-      tabAlert: "📥 नई फ़ाइल आई है! — FileSetu",
-      mbTitle: "📒 माप-पुस्तिका (MB) लेन-देन रजिस्टर",
-      mbPrint: "प्रिंट / PDF",
-      mbGivenOnly: "बाहर (मैंने दी)",
-      mbAllHist: "पूरा इतिहास",
-      mbAllBooks: "सभी MBs",
-      mbSearchPh: "MB संख्या, व्यक्ति, पदनाम या कार्य खोजें...",
-      mbIssStat: n => `बाहर: ${n}`,
-      mbRetStat: n => `मेरे पास: ${n}`,
-      mbTotStat: n => `कुल MB: ${n}`,
-      mbIssued: "अभी बाहर",
-      mbIssuedPast: "दी गई थी (वापस)",
-      mbReturned: "वापस मिली",
-      mbEmptyIss: "अभी कोई भी MB बाहर नहीं है।",
-      mbEmpty: "कोई प्रविष्टि नहीं मिली।",
-      mbCols: ["MB क्र. व कार्य", "स्थिति", "व्यक्ति", "तारीख़ व समय", "सत्यापन", "हस्ताक्षर / फ़ोटो", "टिप्पणी"],
-      vPin: "PIN सत्यापित",
-      vSig: "हस्ताक्षर",
-      vPh: "फ़ोटो",
-      vMan: "मैनुअल",
-      light: "☀ लाइट",
-      dark: "🌙 डार्क",
-      idle: m => `${m} मिनट निष्क्रिय रहने पर सर्वर अपने आप बंद होगा`,
-    },
-    en: {
-      loginTitle: "Enter the 4-digit PIN shown on phone",
-      loginSub: "Type the 4 digits visible inside FileSetu app",
-      connect: "Connect",
-      need4: "Please enter the 4-digit PIN.",
-      badPin: "Wrong PIN — check the PIN shown on your phone.",
-      wait: "Too many attempts — wait 1 minute.",
-      noContact: "Could not reach the phone.",
-      pinAgain: "Session expired — enter PIN again.",
-      connected: "Connected: ",
-      live: "● Live Sync",
-      reconnecting: "● Reconnecting...",
-      sendTitle: "⬆ Send to Phone",
-      clearDone: "Clear done",
-      clearList: "Clear",
-      dropMain: "Drag & drop files here",
-      dropSub: "Or click to pick one or more files",
-      fromPhoneTitle: "⬇ From Phone",
-      dlZip: "All as ZIP",
-      receivedTitle: "Sent to Phone",
-      notesTitle: "Text / Link (both ways)",
-      notePlaceholder: "Type or paste a number, link or note...",
-      sendToPhone: "Send to Phone",
-      ctrlEnter: "Tip: press Ctrl+Enter to send",
-      noOutbox: "No files selected on phone yet.",
-      none: "None yet.",
-      noNotes: "No notes yet.",
-      fromPc: "From PC",
-      fromPhoneW: "From phone",
-      copy: "Copy",
-      copied: "✓ Copied",
-      dlBtn: "Download",
-      dlAgain: "Download again",
-      browserNote: "⚠ The file was handed to your browser. If it is not in your Downloads, open the browser's download list: Brave, Chrome or Edge sometimes hold it back as an \"insecure download\". Choose \"Keep\" there.",
-      browserNoteOk: "Got it",
-      browserNoteNever: "Don't show again",
-      dlNow: "⬇ Download Now",
-      dlWait: "Ready to download",
-      dlProgress: "Downloading",
-      dlDone: "✓ Downloaded",
-      dlFail: "❌ Download failed",
-      recBadge: "✓ Saved on phone",
-      receivingLive: "Saving on phone",
-      queued: "Queued...",
-      waitingApprove: "Waiting for Accept on phone...",
-      rejected: "✕ Rejected on phone",
-      uploading: "Uploading",
-      sentOk: "✓ Saved on phone",
-      uploadFail: "❌ Upload failed",
-      cancelled: "Cancelled",
-      cancel: "Cancel",
-      retry: "Retry",
-      newFromPhone: n => n === 1 ? "1 new file arrived from phone!" : `${n} new files arrived from phone!`,
-      tabAlert: "📥 New file from phone! — FileSetu",
-      mbTitle: "📒 Measurement Book (MB) Handover Register",
-      mbPrint: "Print / PDF",
-      mbGivenOnly: "Given Out",
-      mbAllHist: "All History",
-      mbAllBooks: "All MBs",
-      mbSearchPh: "Search MB number, person, designation or work...",
-      mbIssStat: n => `Given Out: ${n}`,
-      mbRetStat: n => `With Me: ${n}`,
-      mbTotStat: n => `Total MBs: ${n}`,
-      mbIssued: "Holding Now",
-      mbIssuedPast: "Given (Returned)",
-      mbReturned: "Returned",
-      mbEmptyIss: "No MBs currently given out.",
-      mbEmpty: "No matching records.",
-      mbCols: ["MB No. & Work", "Status", "Person", "Date & Time", "Verification", "Signature / Photo", "Remarks"],
-      vPin: "PIN Verified",
-      vSig: "Signed",
-      vPh: "Photo",
-      vMan: "Manual",
-      light: "☀ Light",
-      dark: "🌙 Dark",
-      idle: m => `Server auto-stops after ${m} idle minutes`,
-    },
+  // ------------------------------------------------------------------ texts
+
+  const TEXTS = {
+    loginTitle: ["फ़ोन पर दिख रहा 4 अंकों का PIN लिखें", "Enter the 4-digit PIN shown on the phone"],
+    loginSub: ["PIN FileSetu ऐप की स्क्रीन पर है।", "The PIN is on the FileSetu app's screen."],
+    connect: ["जुड़ें", "Connect"],
+    need4: ["कृपया 4 अंकों का PIN लिखें।", "Please enter 4 digits."],
+    badPin: ["गलत PIN। फ़ोन की स्क्रीन पर लिखा PIN डालें।", "Wrong PIN. Check the PIN on the phone."],
+    wait: ["कई बार गलत PIN डाला गया। {0} सेकंड बाद कोशिश करें।", "Too many wrong PINs. Try again in {0} seconds."],
+    noContact: ["फ़ोन से संपर्क नहीं हो सका। क्या ऐप में सर्वर चालू है?", "Could not reach the phone. Is the server on in the app?"],
+    pinAgain: ["PIN दोबारा डालें।", "Please enter the PIN again."],
+    connected: ["जुड़ा: {0}", "Connected: {0}"],
+    idle: ["{0} मिनट काम न होने पर सर्वर अपने आप बंद होगा", "The server stops by itself after {0} idle minutes"],
+    live: ["● जुड़ा हुआ", "● Connected"],
+    offline: ["● फिर जुड़ रहा है...", "● Reconnecting..."],
+    sound: ["नई फ़ाइल की आवाज़", "Sound for new files"],
+    light: ["☀ लाइट", "☀ Light"],
+    dark: ["🌙 डार्क", "🌙 Dark"],
+    close: ["बंद करें", "Close"],
+    sendTitle: ["⬆ मोबाइल को भेजें", "⬆ Send to phone"],
+    dropMain: ["फ़ाइलें या folder यहाँ खींचकर छोड़ें", "Drop files or folders here"],
+    dropSub: ["या यहाँ click करके चुनें। Ctrl+V से screenshot भी भेज सकते हैं।", "or click to choose. Ctrl+V sends a screenshot."],
+    clearDone: ["पूरी हुई हटाएँ", "Clear finished"],
+    clear: ["साफ़ करें", "Clear"],
+    clearGot: ["ली हुई हटाएँ", "Clear downloaded"],
+    receivedTitle: ["मोबाइल को भेजी जा चुकी", "Sent to phone"],
+    none: ["अभी कोई नहीं।", "None yet."],
+    onPhone: ["✓ फ़ोन में सेव", "✓ Saved on phone"],
+    otherPc: ["फ़ोन में आ रही हैं", "Arriving on the phone"],
+    asking: ["फ़ोन पर “स्वीकार करें” दबाएँ...", "Press “Accept” on the phone..."],
+    queued: ["कतार में", "Queued"],
+    sending: ["भेजी जा रही है", "Sending"],
+    resuming: ["संपर्क टूटा। {0} से आगे भेजी जाएगी...", "Connection lost. Going on from {0}..."],
+    refused: ["✕ फ़ोन पर अस्वीकार हुई", "✕ Refused on the phone"],
+    noSpace: ["✕ फ़ोन में जगह कम है: {0} चाहिए, {1} खाली है", "✕ Not enough space on the phone: {0} needed, {1} free"],
+    failed: ["✕ नहीं भेजी जा सकी", "✕ Could not be sent"],
+    cancelled: ["रद्द", "Cancelled"],
+    cancel: ["रद्द करें", "Cancel"],
+    retry: ["फिर भेजें", "Retry"],
+    emptyFolder: ["इसमें कोई फ़ाइल नहीं मिली।", "No files found in it."],
+    tooMany: ["एक बार में 2000 फ़ाइलें तक भेजें।", "Send at most 2000 files at a time."],
+    fromPhone: ["⬇ मोबाइल से लें", "⬇ From phone"],
+    zip: ["सभी ZIP में", "All as ZIP"],
+    noOutbox: ["फ़ोन पर अभी कोई फ़ाइल नहीं चुनी गई।", "No files chosen on the phone yet."],
+    ready: ["तैयार", "Ready"],
+    getting: ["आ रही है", "Downloading"],
+    got: ["✓ ले ली गई", "✓ Downloaded"],
+    missing: ["✕ फ़ोन पर यह फ़ाइल अब नहीं खुलती। उसे ऐप में दोबारा जोड़ें।", "✕ The phone cannot open this file any more. Add it again in the app."],
+    get: ["डाउनलोड", "Download"],
+    getAgain: ["फिर डाउनलोड", "Again"],
+    dlNow: ["⬇ अभी डाउनलोड करें", "⬇ Download now"],
+    newFiles: ["फ़ोन से {0} नई फ़ाइल आई", "{0} new file(s) from the phone"],
+    hint: ["फ़ाइल browser को दे दी गई है। Downloads में न दिखे तो browser की download सूची खोलें और “Keep / रखें” चुनें; browser कभी-कभी http की फ़ाइलें रोक लेता है।",
+      "The file was handed to your browser. If it is not in Downloads, open the browser's download list and choose “Keep”; browsers sometimes hold back files sent over http."],
+    gotIt: ["समझ गया", "Got it"],
+    never: ["फिर न दिखाएँ", "Don't show again"],
+    notesTitle: ["टेक्स्ट / लिंक (दोनों तरफ़)", "Text / links (both ways)"],
+    notePh: ["नंबर, लिंक या छोटा नोट लिखें...", "A number, link or short note..."],
+    sendNote: ["मोबाइल को भेजें", "Send to phone"],
+    ctrlEnter: ["Ctrl+Enter से भी", "or Ctrl+Enter"],
+    noNotes: ["अभी कोई टेक्स्ट नहीं।", "No text yet."],
+    byPc: ["PC से", "From PC"],
+    byPhone: ["फ़ोन से", "From phone"],
+    copy: ["कॉपी", "Copy"],
+    copied: ["✓ कॉपी हुआ", "✓ Copied"],
+    remove: ["हटाएँ", "Remove"],
+    mbTitle: ["📒 माप-पुस्तिका (MB) रजिस्टर", "📒 Measurement Book (MB) register"],
+    mbPrint: ["🖨 प्रिंट / PDF", "🖨 Print / PDF"],
+    mbNow: ["अभी बाहर", "Out now"],
+    mbHist: ["पूरा इतिहास", "Full history"],
+    mbFind: ["MB संख्या, व्यक्ति या कार्य खोजें...", "Search MB number, person or work..."],
+    mbOut: ["बाहर: {0}", "Out: {0}"],
+    mbIn: ["मेरे पास: {0}", "With me: {0}"],
+    mbAll: ["कुल MB: {0}", "Total MBs: {0}"],
+    mbEvery: ["सभी MB ({0})", "All MBs ({0})"],
+    mbNoneOut: ["अभी कोई MB बाहर नहीं है।", "No MB is out now."],
+    mbNone: ["कोई प्रविष्टि नहीं मिली।", "No entries found."],
+    cNo: ["MB संख्या व कार्य", "MB No. & work"], cState: ["स्थिति", "Status"], cWho: ["व्यक्ति", "Person"],
+    cWhen: ["दिनांक व समय", "Date & time"], cProof: ["सत्यापन", "Verification"], cPic: ["हस्ताक्षर / फ़ोटो", "Signature / photo"], cNote: ["टिप्पणी", "Remarks"],
+    given: ["दी गई थी (वापस)", "Given (returned)"],
+    returned: ["वापस मिली", "Returned"],
+    vPin: ["PIN", "PIN"], vSig: ["हस्ताक्षर", "Signature"], vPhoto: ["फ़ोटो", "Photo"], vNone: ["मैनुअल", "Manual"],
+    edited: ["✏ बाद में बदली गई", "✏ Changed later"],
   };
 
-  let lang = (() => {
-    try { const s = localStorage.getItem("fs-lang"); if (s === "hi" || s === "en") return s; } catch {}
-    return (navigator.language || "").toLowerCase().startsWith("hi") ? "hi" : "en";
-  })();
-  let darkTheme = (() => {
-    try { const s = localStorage.getItem("fs-theme"); if (s === "dark" || s === "light") return s === "dark"; } catch {}
-    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  })();
-  let soundMuted = (() => {
-    try { return localStorage.getItem("fs-mute") === "1"; } catch { return false; }
-  })();
+  // ------------------------------------------------------------ preferences
 
-  const T = k => STR[lang][k];
-  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const fmt = b => {
-    if (b < 0) return "0 B";
-    if (b < 1024) return b + " B";
-    if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
-    if (b < 1073741824) return (b / 1048576).toFixed(1) + " MB";
-    return (b / 1073741824).toFixed(2) + " GB";
+  const pref = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } },
   };
-  const hhmm = ms => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const extTagHtml = name => {
-    const s = String(name || "");
-    const dot = s.lastIndexOf(".");
-    const ext = (dot > 0 && dot < s.length - 1) ? s.slice(dot + 1).trim().toUpperCase().slice(0, 6) : "FILE";
-    const cls = ext === "PDF" ? "pdf"
-      : (ext === "XLS" || ext === "XLSX" || ext === "CSV") ? "xls"
-      : (ext === "JPG" || ext === "JPEG" || ext === "PNG" || ext === "WEBP") ? "img" : "";
-    return `<span class="ext-tag ${cls}">${esc(ext)}</span>`;
-  };
-  const fullDt = ms => new Date(ms).toLocaleString(lang === "hi" ? "hi-IN" : "en-GB", {
-    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
-  });
+  let lang = pref.get("fs-lang") || ((navigator.language || "").startsWith("hi") ? "hi" : "en");
+  let dark = pref.get("fs-theme") ? pref.get("fs-theme") === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  let mute = pref.get("fs-mute") === "1";
 
-  // ---- App State ----
-  let lastState = null;
-  let lastMb = null;
-  let mbMode = "issued";
-  let selectedMb = "";
-  let sse = null;
-  let reconnectTimer = null;
+  const t = (key, ...args) =>
+    TEXTS[key][lang === "en" ? 1 : 0].replace(/\{(\d)\}/g, (_, i) => args[i]);
 
-  const seenOutboxIds = new Set();
-  const freshOutboxIds = new Set();
-  let hasInitialOutbox = false;
-  let titleBlinkTimer = null;
-  const dlState = {};
+  // --------------------------------------------------------------- helpers
 
-  // Upload Queue State
-  let uploadSeq = 1;
-  const uploadQueue = [];
-  let activeUploadCount = 0;
-
-  // ---- Theme, Sound & Language ----
-  function applyTheme() {
-    document.documentElement.classList.toggle("dark", darkTheme);
-    $("#themeBtn").textContent = darkTheme ? T("light") : T("dark");
-  }
-  function applySoundIcon() {
-    const btn = $("#soundBtn");
-    btn.textContent = soundMuted ? "🔕" : "🔔";
-    btn.classList.toggle("muted", soundMuted);
-  }
-  function updateMbExportLinks() {
-    const qs = "lang=" + encodeURIComponent(lang) + (selectedMb ? "&mb=" + encodeURIComponent(selectedMb) : "");
-    $("#mbCsv").href = "/api/mb/csv?" + qs;
-    $("#mbPrint").href = "/api/mb/report?" + qs;
-  }
-  function applyLang() {
-    document.documentElement.lang = lang;
-    document.querySelectorAll("[data-t]").forEach(el => { el.textContent = T(el.dataset.t); });
-    document.querySelectorAll("[data-tp]").forEach(el => { el.placeholder = T(el.dataset.tp); });
-    $("#langBtn").textContent = lang === "en" ? "हिंदी" : "English";
-    applyTheme();
-    updateMbExportLinks();
-    if (lastState) {
-      $("#device").textContent = T("connected") + lastState.device;
-      updateIncomingBanner(lastState.outbox);
-      renderState(lastState);
+  /** Builds an element. Texts go in as text nodes, so nothing in a file name can become HTML. */
+  function el(tag, props = {}, ...children) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === "class") e.className = v;
+      else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+      else if (v !== undefined && v !== false) e.setAttribute(k, v === true ? "" : v);
     }
-    if (lastMb) renderMb(lastMb, true);
+    e.append(...children.flat().filter(c => c !== null && c !== undefined && c !== ""));
+    return e;
+  }
+  const show = (e, on) => { e.hidden = !on; };
+
+  function size(n) {
+    if (!(n > 0)) return "0 B";
+    const i = Math.min(3, Math.floor(Math.log2(n) / 10));
+    return i === 0 ? `${n} B` : `${(n / 2 ** (10 * i)).toFixed(i === 3 ? 2 : 1)} ${["", "KB", "MB", "GB"][i]}`;
+  }
+  const clock = ms => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const dateTime = ms => new Date(ms).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const percent = (part, all) => (all > 0 ? Math.min(100, (part / all) * 100) : 0);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  function nameEl(name) {
+    const m = /\.([^.]{1,6})$/.exec(name);
+    const ext = m ? m[1].toUpperCase() : "FILE";
+    const kind = ext === "PDF" ? " pdf" : /^(XLSX?|CSV|ODS)$/.test(ext) ? " xls" : /^(JPE?G|PNG|WEBP|HEIC|GIF)$/.test(ext) ? " img" : "";
+    return el("div", { class: "name", title: name }, el("span", { class: "ext" + kind }, ext), el("span", {}, name));
+  }
+  function barEl(pct, done) {
+    const i = el("i");
+    i.style.width = `${pct}%`;
+    return el("div", { class: done ? "bar done" : "bar" }, i);
   }
 
-  $("#themeBtn").onclick = () => {
-    darkTheme = !darkTheme;
-    try { localStorage.setItem("fs-theme", darkTheme ? "dark" : "light"); } catch {}
-    applyTheme();
-  };
-  $("#soundBtn").onclick = () => {
-    soundMuted = !soundMuted;
-    try { localStorage.setItem("fs-mute", soundMuted ? "1" : "0"); } catch {}
-    applySoundIcon();
-  };
-  $("#langBtn").onclick = () => {
-    lang = lang === "en" ? "hi" : "en";
-    try { localStorage.setItem("fs-lang", lang); } catch {}
-    applyLang();
-  };
+  let toastTimer = 0;
+  function toast(text) {
+    $("toast").textContent = text;
+    show($("toast"), true);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => show($("toast"), false), 4000);
+  }
 
-  // ---- Chime & Incoming Alert Banner ----
-  function playPcChime() {
-    if (soundMuted) return;
+  // --------------------------------------------------------------- session
+
+  let state = null;
+  let register = null;
+  let live = null;
+  let timer = 0;
+  let failures = 0;
+
+  function showLogin(message = "") {
+    disconnect();
+    show($("app"), false);
+    show($("conn"), false);
+    show($("login"), true);
+    $("loginMsg").textContent = message;
+    $("pin").value = "";
+    $("pin").focus();
+  }
+
+  function online(on) {
+    show($("conn"), true);
+    $("conn").classList.toggle("off", !on);
+    $("conn").textContent = t(on ? "live" : "offline");
+  }
+
+  function disconnect() {
+    if (live) live.close();
+    live = null;
+    clearTimeout(timer);
+  }
+
+  /** Every call to the phone. A lost session leads to the PIN, wherever it is noticed. */
+  async function api(path, options = {}) {
+    const r = await fetch(path, { cache: "no-store", ...options });
+    if (r.status === 401 && path !== "/api/login") showLogin(state ? t("pinAgain") : "");
+    return r;
+  }
+
+  /** Gets the state and then listens for changes. Whatever goes wrong, it tries again. */
+  async function connect() {
+    disconnect();
     try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      const ac = new AC();
-      const now = ac.currentTime;
-      const note = (freq, start, dur, vol) => {
-        const o = ac.createOscillator(), g = ac.createGain();
-        o.type = "sine";
-        o.frequency.setValueAtTime(freq, start);
-        g.gain.setValueAtTime(0.001, start);
-        g.gain.exponentialRampToValueAtTime(vol, start + 0.015);
-        g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-        o.connect(g); g.connect(ac.destination);
-        o.start(start); o.stop(start + dur + 0.02);
-      };
-      note(587.33, now, 0.22, 0.26);
-      note(880.00, now + 0.11, 0.36, 0.30);
-      setTimeout(() => ac.close().catch(() => {}), 700);
-    } catch {}
-  }
-
-  function updateIncomingBanner(outbox) {
-    const waiting = (outbox || []).filter(f => freshOutboxIds.has(f.id) && f.downloadedCount === 0 && !dlState[f.id]?.done);
-    const banner = $("#incomingBanner");
-    if (!waiting.length) {
-      banner.classList.add("hidden");
-      if (titleBlinkTimer) { clearInterval(titleBlinkTimer); titleBlinkTimer = null; document.title = "FileSetu"; }
-      return;
-    }
-    banner.classList.remove("hidden");
-    $("#incomingTitle").textContent = T("newFromPhone")(waiting.length);
-    $("#incomingFiles").textContent = waiting.map(f => `${f.name} (${fmt(f.size)})`).join(" · ");
-    $("#incomingDlBtn").textContent = T("dlNow");
-    if (!titleBlinkTimer) {
-      let flip = false;
-      titleBlinkTimer = setInterval(() => {
-        flip = !flip;
-        document.title = flip ? T("tabAlert") : "FileSetu";
-      }, 900);
-    }
-  }
-
-  $("#incomingDlBtn").onclick = () => {
-    const waiting = (lastState?.outbox || []).filter(f => freshOutboxIds.has(f.id) && f.downloadedCount === 0 && !dlState[f.id]?.done);
-    waiting.forEach(f => { freshOutboxIds.delete(f.id); downloadOutboxFile(f.id); });
-    updateIncomingBanner(lastState?.outbox || []);
-  };
-  $("#incomingDismiss").onclick = () => {
-    freshOutboxIds.clear();
-    updateIncomingBanner([]);
-    if (lastState) renderState(lastState);
-  };
-
-  // ---- Auth & Real-Time SSE Connection ----
-  function showLogin(msg) {
-    closeSse();
-    $("#app").classList.add("hidden");
-    $("#login").classList.remove("hidden");
-    $("#connPill").classList.add("hidden");
-    $("#loginMsg").textContent = msg || "";
-    $("#pin").value = "";
-    $("#pin").focus();
-  }
-  function showApp() {
-    $("#login").classList.add("hidden");
-    $("#app").classList.remove("hidden");
-  }
-  function setConnStatus(online) {
-    const pill = $("#connPill");
-    pill.classList.remove("hidden");
-    pill.classList.toggle("offline", !online);
-    pill.textContent = online ? T("live") : T("reconnecting");
-  }
-
-  function closeSse() {
-    if (sse) { try { sse.close(); } catch {} sse = null; }
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-  }
-
-  function connectSse() {
-    closeSse();
-    if (typeof EventSource === "undefined") {
-      reconnectTimer = setTimeout(() => fetchStateOnce(true), 2500);
-      return;
-    }
-    const es = new EventSource("/api/events");
-    sse = es;
-    es.onopen = () => setConnStatus(true);
-    es.addEventListener("state", e => {
-      setConnStatus(true);
-      try { handleStatePayload(JSON.parse(e.data)); } catch {}
-    });
-    es.addEventListener("mb", e => {
-      try {
-        const m = JSON.parse(e.data);
-        lastMb = m;
-        renderMb(m, false);
-      } catch {}
-    });
-    es.onerror = () => {
-      setConnStatus(false);
-      closeSse();
-      reconnectTimer = setTimeout(() => fetchStateOnce(true), 2500);
-    };
-  }
-
-  async function fetchStateOnce(reconnectAfter) {
-    let r;
-    try { r = await fetch("/api/state", { cache: "no-store" }); }
-    catch {
-      setConnStatus(false);
-      if ($("#app").classList.contains("hidden")) showLogin(T("noContact"));
-      else if (reconnectAfter) reconnectTimer = setTimeout(() => fetchStateOnce(true), 3000);
-      return;
-    }
-    if (r.status === 401) { showLogin(lastState ? T("pinAgain") : ""); return; }
-    if (!r.ok) return;
-    const s = await r.json();
-    handleStatePayload(s);
-    if (s.showMbOnPc !== false) fetchMbOnce();
-    if (reconnectAfter) connectSse();
-  }
-
-  async function fetchMbOnce() {
-    try {
-      const r = await fetch("/api/mb", { cache: "no-store" });
-      if (!r.ok) return;
-      const m = await r.json();
-      lastMb = m;
-      renderMb(m, false);
-    } catch {}
-  }
-
-  function handleStatePayload(s) {
-    // Live updates leave out the notes when they did not change: keep the ones we have
-    if (s.notes === undefined) s.notes = (lastState && lastState.notes) || [];
-    showApp();
-    $("#device").textContent = T("connected") + s.device;
-    $("#device").title = T("idle")(s.idleMinutes);
-    const prevShowMb = lastState?.showMbOnPc;
-    lastState = s;
-
-    const showMb = s.showMbOnPc !== false;
-    $("#mbSection").classList.toggle("hidden", !showMb);
-    if (showMb && (lastMb === null || prevShowMb === false)) {
-      fetchMbOnce();
-    }
-
-    // Detect newly arrived files from phone
-    const curIds = new Set((s.outbox || []).map(f => f.id));
-    for (const id of [...freshOutboxIds]) { if (!curIds.has(id)) freshOutboxIds.delete(id); }
-    let gotNew = false;
-    for (const f of (s.outbox || [])) {
-      if (!seenOutboxIds.has(f.id)) {
-        seenOutboxIds.add(f.id);
-        if (f.downloadedCount === 0 && !dlState[f.id]?.done) {
-          freshOutboxIds.add(f.id);
-          if (hasInitialOutbox) gotNew = true;
-        }
-      }
-    }
-    hasInitialOutbox = true;
-    if (gotNew) playPcChime();
-    updateIncomingBanner(s.outbox);
-    renderState(s);
-  }
-
-  async function login() {
-    const pin = $("#pin").value.trim();
-    if (pin.length !== 4) { $("#loginMsg").textContent = T("need4"); return; }
-    try {
-      const r = await fetch("/api/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pin }),
-      });
-      if (r.ok) {
-        showApp();
-        await fetchStateOnce(true);
-      } else {
-        showLogin(r.status === 429 ? T("wait") : T("badPin"));
-      }
+      const r = await api("/api/state");
+      if (r.status === 401) return;
+      if (!r.ok) throw new Error(r.status);
+      onState(await r.json());
+      failures = 0;
     } catch {
-      $("#loginMsg").textContent = T("noContact");
-    }
-  }
-  $("#go").onclick = login;
-  $("#pin").addEventListener("keydown", e => { if (e.key === "Enter") login(); });
-
-  // ---- Non-Destructive Outbox & State Rendering ----
-  function renderState(s) {
-    renderOutboxInPlace(s.outbox || []);
-    $("#zip").classList.toggle("hidden", (s.outbox || []).length < 2);
-    // Clear removes only downloaded files, so show it only when there is one
-    $("#clearOutboxBtn").classList.toggle("hidden", !(s.outbox || []).some(f => f.downloadedCount > 0 && !f.transferring));
-    $("#clearReceivedBtn").classList.toggle("hidden", (s.received || []).length === 0);
-    $("#clearNotesBtn").classList.toggle("hidden", (s.notes || []).length === 0);
-
-    // Live incoming upload indicator
-    if (s.incoming) {
-      const pct = s.incoming.total > 0 ? Math.min(100, (s.incoming.received / s.incoming.total) * 100) : 0;
-      $("#liveIncoming").innerHTML = `<div class="row"><div class="row-info">
-        <div class="row-name">${esc(s.incoming.name)}</div>
-        <div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
-        <div class="sub" style="color:var(--blue)">${T("receivingLive")} — ${fmt(s.incoming.received)}${s.incoming.total > 0 ? " / " + fmt(s.incoming.total) + " (" + pct.toFixed(0) + "%)" : ""}</div>
-      </div></div>`;
-    } else {
-      $("#liveIncoming").innerHTML = "";
-    }
-
-    // Received history
-    const recSig = JSON.stringify(s.received || []) + lang;
-    if (recSig !== renderState.recSig) {
-      renderState.recSig = recSig;
-      $("#received").innerHTML = (s.received || []).length
-        ? s.received.map(f => `<div class="row">
-            <div class="row-info"><div class="row-name" title="${esc(f.name)}">${extTagHtml(f.name)}<span class="row-name-txt">${esc(f.name)}</span></div>
-            <div class="sub">${hhmm(f.time)} · <span class="ok">${T("recBadge")}</span></div></div>
-            <span class="sub">${fmt(f.size)}</span>
-          </div>`).join("")
-        : `<div class="empty">${T("none")}</div>`;
-    }
-
-    // Two-way Notes
-    const noteSig = JSON.stringify(s.notes || []) + lang;
-    if (noteSig !== renderState.noteSig) {
-      renderState.noteSig = noteSig;
-      $("#notes").innerHTML = (s.notes || []).length
-        ? s.notes.map(n => `<div class="row">
-            <div class="row-info">
-              <div class="note-who ${n.fromPc ? "pc" : ""}">${n.fromPc ? T("fromPc") : T("fromPhoneW")} · ${hhmm(n.time)}</div>
-              <div class="note-txt">${esc(n.text)}</div>
-              ${n.sourcePath ? `<div class="sub">📁 ${esc(n.sourcePath)}</div>` : ""}
-            </div>
-            <div class="row-actions">
-              <button class="btn small ghost" data-copy="${esc(n.id)}" type="button">${T("copy")}</button>
-              <button class="btn small ghost" data-del="${esc(n.id)}" type="button">✕</button>
-            </div>
-          </div>`).join("")
-        : `<div class="empty">${T("noNotes")}</div>`;
-    }
-  }
-
-  function renderOutboxInPlace(outbox) {
-    const container = $("#outbox");
-    if (!outbox.length) {
-      container.innerHTML = `<div class="empty">${T("noOutbox")}</div>`;
+      if (!state) showLogin(t("noContact"));
+      else later();
       return;
     }
-    const emptyEl = container.querySelector(".empty");
-    if (emptyEl) emptyEl.remove();
-
-    const validIds = new Set(outbox.map(f => f.id));
-    [...container.querySelectorAll("[data-out-id]")].forEach(el => {
-      if (!validIds.has(el.dataset.outId)) el.remove();
-    });
-
-    outbox.forEach((f, idx) => {
-      let row = container.querySelector(`[data-out-id="${CSS.escape(f.id)}"]`);
-      if (!row) {
-        row = document.createElement("div");
-        row.className = "row";
-        row.dataset.outId = f.id;
-        row.innerHTML = `<div class="row-info">
-          <div class="row-head"><div class="row-name"></div><button class="btn small" type="button"></button></div>
-          <div class="sub row-path hidden"></div>
-          <div class="sub row-status"></div>
-          <div class="bar hidden"><i></i></div>
-        </div>`;
-        container.appendChild(row);
-      }
-      if (container.children[idx] !== row) {
-        container.insertBefore(row, container.children[idx] || null);
-      }
-
-      const st = dlState[f.id];
-      const srvActive = f.transferring && !st?.active;
-      const isDone = (st?.done) || (f.downloadedCount > 0 && !st?.active && !srvActive);
-      let pct = 0, statusHtml = "", barColor = "var(--blue)", showBar = false;
-
-      if (st?.active) {
-        pct = st.pct || 0;
-        showBar = true;
-        const spd = st.speed ? ` — ${st.speed}` : "";
-        statusHtml = `<span style="color:var(--blue)">${T("dlProgress")} ${pct.toFixed(0)}% (${fmt(st.loaded)} / ${fmt(st.total || f.size)})${spd}</span>`;
-      } else if (srvActive) {
-        pct = f.size > 0 ? Math.min(100, (f.sentBytes / f.size) * 100) : 0;
-        showBar = true;
-        statusHtml = `<span style="color:var(--blue)">${T("dlProgress")} ${pct.toFixed(0)}% (${fmt(f.sentBytes)} / ${fmt(f.size)})</span>`;
-      } else if (st?.err) {
-        statusHtml = `<span class="err">${T("dlFail")}</span>`;
-      } else if (isDone) {
-        pct = 100; showBar = true; barColor = "var(--ok)";
-        const when = f.lastDownloadedAt > 0 ? ` · ${hhmm(f.lastDownloadedAt)}` : "";
-        statusHtml = `<span class="ok">${T("dlDone")}${when}</span>`;
-      } else {
-        statusHtml = `<span class="sub">${T("dlWait")}</span>`;
-      }
-
-      const isFresh = freshOutboxIds.has(f.id) && !isDone && !st?.active;
-      row.classList.toggle("fresh", isFresh);
-
-      const nameEl = row.querySelector(".row-name");
-      nameEl.innerHTML = `${extTagHtml(f.name)}<span class="row-name-txt">${esc(f.name)}</span>`;
-      nameEl.title = f.name;
-      const pathEl = row.querySelector(".row-path");
-      if (f.sourcePath) {
-        pathEl.textContent = `📁 ${f.sourcePath}`;
-        pathEl.classList.remove("hidden");
-      } else {
-        pathEl.classList.add("hidden");
-      }
-      row.querySelector(".row-status").innerHTML = `${fmt(f.size)} · ${statusHtml}`;
-
-      const barWrap = row.querySelector(".bar");
-      barWrap.classList.toggle("hidden", !showBar);
-      if (showBar) {
-        const fill = barWrap.querySelector("i");
-        fill.style.width = `${pct.toFixed(1)}%`;
-        fill.style.background = barColor;
-      }
-
-      const btn = row.querySelector("button");
-      btn.dataset.dl = f.id;
-      btn.disabled = !!st?.active;
-      btn.className = isDone ? "btn small ghost" : "btn small";
-      btn.textContent = st?.active ? `${pct.toFixed(0)}%` : (isDone ? T("dlAgain") : T("dlBtn"));
-    });
+    live = new EventSource("/api/events");
+    live.onopen = () => online(true);
+    live.addEventListener("state", e => onState(JSON.parse(e.data)));
+    live.addEventListener("mb", e => { register = JSON.parse(e.data); drawRegister(); });
+    live.onerror = later;
   }
 
-  // After a download finishes, pull one fresh snapshot so a row never stays on the
-  // phone's last "transferring" state if a live push was missed.
-  let resyncTimer = null;
-  function scheduleStateResync() {
-    if (resyncTimer) clearTimeout(resyncTimer);
-    resyncTimer = setTimeout(async () => {
-      resyncTimer = null;
-      try {
-        const r = await fetch("/api/state", { cache: "no-store" });
-        if (r.ok) handleStatePayload(await r.json());
-      } catch {}
-    }, 700);
+  function later() {
+    online(false);
+    disconnect();
+    timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** failures++));
   }
 
-  // Browsers may hold back a download from this plain-http page (Brave: "insecure download" → Keep).
-  const BROWSER_NOTE_KEY = "filesetu.browserNote.off";
-  function showBrowserNote() {
-    try { if (localStorage.getItem(BROWSER_NOTE_KEY) === "1") return; } catch {}
-    const box = $("#browserNote");
-    box.querySelector(".browser-note-txt").textContent = T("browserNote");
-    $("#browserNoteOk").textContent = T("browserNoteOk");
-    $("#browserNoteNever").textContent = T("browserNoteNever");
-    box.classList.remove("hidden");
+  $("loginForm").addEventListener("submit", async e => {
+    e.preventDefault();
+    const pin = $("pin").value.trim();
+    if (pin.length !== 4) { $("loginMsg").textContent = t("need4"); return; }
+    try {
+      const r = await api("/api/login", { method: "POST", body: JSON.stringify({ pin }) });
+      if (r.ok) { state = null; await connect(); }
+      else if (r.status === 429) showLogin(t("wait", (await r.json()).wait));
+      else showLogin(t("badPin"));
+    } catch { $("loginMsg").textContent = t("noContact"); }
+  });
+
+  const known = new Set();
+  const fresh = new Set();
+  let firstState = true;
+
+  function onState(s) {
+    // Live updates leave out the texts when they did not change.
+    if (!s.notes) s.notes = state ? state.notes : [];
+    const hadMb = state && state.showMbOnPc;
+    state = s;
+    show($("login"), false);
+    show($("app"), true);
+    online(true);
+
+    let news = false;
+    for (const f of s.outbox) {
+      if (!known.has(f.id) && f.downloadedCount === 0) {
+        fresh.add(f.id);
+        news = !firstState;
+      }
+      known.add(f.id);
+    }
+    firstState = false;
+    if (news) chime();
+    draw();
+    if (s.showMbOnPc && !hadMb) loadRegister();
   }
-  $("#zip").addEventListener("click", () => showBrowserNote());
-  $("#browserNoteOk").onclick = () => $("#browserNote").classList.add("hidden");
-  $("#browserNoteNever").onclick = () => {
-    try { localStorage.setItem(BROWSER_NOTE_KEY, "1"); } catch {}
-    $("#browserNote").classList.add("hidden");
+
+  // --------------------------------------------------------------- drawing
+
+  /** Draws a list again only when what it shows has changed, so clicks and scrolling are not disturbed. */
+  const drawn = {};
+  function list(id, items, make, empty) {
+    const sign = lang + JSON.stringify(items);
+    if (drawn[id] === sign) return;
+    drawn[id] = sign;
+    const rows = items.map(make);
+    $(id).replaceChildren(...(rows.length || !empty ? rows : [el("div", { class: "empty" }, t(empty))]));
+  }
+
+  function draw() {
+    const s = state;
+    $("device").textContent = t("connected", s.device);
+    $("device").title = t("idle", s.idleMinutes);
+    list("outbox", s.outbox, outboxRow, "noOutbox");
+    show($("zip"), s.outbox.length > 1);
+    show($("clearOutbox"), s.outbox.some(f => f.downloadedCount > 0 && !f.transferring));
+    // Files from this page are shown in the queue already; this is for a second PC.
+    const others = s.incoming && !jobs.some(j => j.state === "sending") ? [s.incoming] : [];
+    list("incoming", others, f => el("div", { class: "row" }, el("div", { class: "grow" },
+      el("div", {}, `${t("otherPc")}: ${f.name}${f.files > 1 ? ` (+${f.files - 1})` : ""}`),
+      barEl(percent(f.received, f.total)))));
+    list("received", s.received, f => el("div", { class: "row" },
+      el("div", { class: "grow" }, nameEl(f.name),
+        el("div", { class: "sub" }, `${clock(f.time)} · `, el("span", { class: "ok" }, t("onPhone")))),
+      el("span", { class: "sub" }, size(f.size))), "none");
+    show($("clearReceived"), s.received.length > 0);
+    list("notes", s.notes, noteRow, "noNotes");
+    show($("clearNotes"), s.notes.length > 0);
+    show($("mb"), s.showMbOnPc);
+    drawBanner();
+  }
+
+  function outboxRow(f) {
+    const pct = percent(f.sentBytes, f.size);
+    const done = f.downloadedCount > 0 && !f.transferring;
+    let status = el("span", {}, t("ready"));
+    if (f.missing) status = el("span", { class: "err" }, t("missing"));
+    else if (f.transferring) status = el("span", { class: "info" }, `${t("getting")} ${f.size > 0 ? pct.toFixed(0) + "% · " : ""}${size(f.sentBytes)}`);
+    else if (done) status = el("span", { class: "ok" }, `${t("got")} · ${clock(f.lastDownloadedAt)}`);
+    const isNew = fresh.has(f.id) && !done && !f.transferring;
+    return el("div", { class: isNew ? "row fresh" : "row" },
+      el("div", { class: "grow" }, nameEl(f.name),
+        f.sourcePath ? el("div", { class: "sub path" }, `📁 ${f.sourcePath}`) : null,
+        el("div", { class: "sub state" }, f.size > 0 ? `${size(f.size)} · ` : "", status),
+        f.transferring || done ? barEl(done ? 100 : pct, done) : null),
+      el("a", {
+        class: done ? "btn small ghost" : "btn small", download: f.name,
+        href: `/api/file/${encodeURIComponent(f.id)}/${encodeURIComponent(f.name)}`,
+        onclick: () => taken([f.id]),
+      }, t(done ? "getAgain" : "get")));
+  }
+
+  function noteRow(n) {
+    // Links can be clicked; only http and https, never "javascript:".
+    const parts = n.text.split(/(https?:\/\/[^\s<>"']+)/gi).map((p, i) =>
+      i % 2 ? el("a", { href: p, target: "_blank", rel: "noopener noreferrer" }, p) : p);
+    return el("div", { class: "row" },
+      el("div", { class: "grow" },
+        el("div", { class: n.fromPc ? "sub info" : "sub" }, `${t(n.fromPc ? "byPc" : "byPhone")} · ${clock(n.time)}`),
+        el("div", { class: "text" }, parts),
+        n.sourcePath ? el("div", { class: "sub path" }, `📁 ${n.sourcePath}`) : null),
+      el("button", { class: "btn small ghost", type: "button", onclick: e => copy(n.text, e.currentTarget) }, t("copy")),
+      el("button", { class: "btn small ghost", type: "button", "aria-label": t("remove"), title: t("remove"), onclick: () => del(`/api/text/${encodeURIComponent(n.id)}`) }, "✕"));
+  }
+
+  async function copy(text, button) {
+    try { await navigator.clipboard.writeText(text); }
+    catch { // the clipboard interface is not there on http pages
+      const a = el("textarea", { readonly: true });
+      a.value = text;
+      document.body.append(a);
+      a.select();
+      document.execCommand("copy");
+      a.remove();
+    }
+    button.textContent = t("copied");
+    setTimeout(() => { button.textContent = t("copy"); }, 1500);
+  }
+
+  const del = path => api(path, { method: "DELETE" }).catch(() => toast(t("noContact")));
+  $("clearOutbox").onclick = () => del("/api/outbox");
+  $("clearReceived").onclick = () => del("/api/received");
+  $("clearNotes").onclick = () => del("/api/text");
+
+  // --------------------------------------------------------- phone -> PC
+
+  let blink = 0;
+  const waiting = () => state.outbox.filter(f => fresh.has(f.id) && f.downloadedCount === 0 && !f.transferring && !f.missing);
+
+  function drawBanner() {
+    const files = state ? waiting() : [];
+    show($("banner"), files.length > 0);
+    clearInterval(blink);
+    document.title = "FileSetu";
+    if (!files.length) return;
+    $("bannerTitle").textContent = t("newFiles", files.length);
+    $("bannerFiles").textContent = files.slice(0, 5).map(f => f.name).join(" · ") + (files.length > 5 ? " ..." : "");
+    if (!document.hasFocus()) {
+      let on = false;
+      blink = setInterval(() => { on = !on; document.title = on ? `📥 ${t("newFiles", files.length)}` : "FileSetu"; }, 900);
+    }
+  }
+  window.addEventListener("focus", drawBanner);
+
+  /** The browser itself downloads: it shows the progress, can pause, and goes on after a break. */
+  function taken(ids) {
+    ids.forEach(id => fresh.delete(id));
+    drawn.outbox = "";
+    setTimeout(draw);
+    if (pref.get("fs-hint") !== "off") show($("hint"), true);
+  }
+  $("bannerGet").onclick = async () => {
+    const files = waiting();
+    taken(files.map(f => f.id));
+    for (const f of files) {
+      const a = el("a", { href: `/api/file/${encodeURIComponent(f.id)}/${encodeURIComponent(f.name)}`, download: f.name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      await sleep(400); // browsers drop downloads that start in the same moment
+    }
   };
+  $("bannerClose").onclick = () => { fresh.clear(); drawn.outbox = ""; draw(); };
+  $("zip").addEventListener("click", () => taken([...fresh]));
+  $("hintOk").onclick = () => show($("hint"), false);
+  $("hintNever").onclick = () => { pref.set("fs-hint", "off"); show($("hint"), false); };
 
-  function downloadOutboxFile(id) {
-    const f = (lastState?.outbox || []).find(x => x.id === id);
-    if (!f || dlState[id]?.active) return;
-    freshOutboxIds.delete(id);
-    updateIncomingBanner(lastState?.outbox || []);
-    const url = `/api/file/${encodeURIComponent(f.id)}/${encodeURIComponent(f.name)}`;
+  let audio = null;
+  function chime() {
+    if (mute) return;
+    try {
+      audio = audio || new AudioContext();
+      [[587.33, 0, 0.22], [880, 0.11, 0.36]].forEach(([hz, at, len]) => {
+        const o = audio.createOscillator(), g = audio.createGain(), start = audio.currentTime + at;
+        o.frequency.value = hz;
+        g.gain.setValueAtTime(0.001, start);
+        g.gain.exponentialRampToValueAtTime(0.28, start + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + len);
+        o.connect(g).connect(audio.destination);
+        o.start(start);
+        o.stop(start + len);
+      });
+    } catch { /* no sound before the first click on the page */ }
+  }
 
-    if (f.size > 300 * 1024 * 1024) {
-      const a = document.createElement("a");
-      a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
-      showBrowserNote();
-      return;
+  // --------------------------------------------------------- PC -> phone
+
+  const jobs = [];
+  const PARALLEL = 2;
+  const finished = j => ["done", "failed", "cancelled"].includes(j.state);
+
+  function addJobs(files) {
+    if (!files.length) { toast(t("emptyFolder")); return; }
+    if (files.length > 2000) { toast(t("tooMany")); return; }
+    const batch = files.map(file => {
+      const job = { file, state: "asking", sent: 0, ticket: null, message: null, xhr: null };
+      job.info = el("div", { class: "sub state" });
+      job.bar = barEl(0);
+      job.button = el("button", { class: "btn small ghost", type: "button", onclick: () => (finished(job) ? again(job) : cancel(job)) });
+      job.row = el("div", { class: "row" }, el("div", { class: "grow" }, nameEl(file.name), job.bar, job.info), job.button);
+      jobs.push(job);
+      return job;
+    });
+    $("queue").prepend(...batch.map(j => j.row));
+    ask(batch);
+  }
+
+  function update(job, change) {
+    Object.assign(job, change);
+    const pct = job.state === "done" ? 100 : percent(job.sent, job.file.size);
+    job.bar.firstChild.style.width = `${pct}%`;
+    job.bar.classList.toggle("done", job.state === "done");
+    const message = job.message ? job.message() : ""; // a function, so that it follows the language
+    const words = {
+      asking: t("asking"), queued: `${size(job.file.size)} · ${t("queued")}`,
+      sending: message || `${t("sending")} ${pct.toFixed(0)}% · ${size(job.sent)} / ${size(job.file.size)}${job.speed ? ` · ${size(job.speed)}/s` : ""}`,
+      done: t("onPhone") + (message ? ` (${message})` : ""),
+      failed: message || t("failed"), cancelled: t("cancelled"),
+    };
+    job.info.textContent = words[job.state];
+    job.info.className = "sub state " + ({ asking: "warn", sending: "info", done: "ok", failed: "err" }[job.state] || "");
+    show(job.button, job.state !== "done");
+    job.button.textContent = t(finished(job) ? "retry" : "cancel");
+    show($("clearQueue"), jobs.some(finished));
+  }
+
+  /** One question on the phone for the whole drop. */
+  async function ask(batch) {
+    const control = new AbortController();
+    batch.forEach(j => { j.question = { control, batch }; update(j, { state: "asking", sent: 0, message: null, ticket: null }); });
+    let message = null, tickets = null;
+    try {
+      const r = await api("/api/upload-request", {
+        method: "POST", signal: control.signal,
+        body: JSON.stringify({ files: batch.map(j => ({ name: j.file.name, size: j.file.size })) }),
+      });
+      const a = r.status === 401 ? {} : await r.json().catch(() => ({}));
+      if (r.status === 507) message = () => t("noSpace", size(a.need), size(a.free));
+      else if (r.ok && a.accepted) tickets = a.tickets;
+      else if (r.ok) message = () => t("refused");
+    } catch { /* cancelled, or no contact */ }
+    batch.forEach((j, i) => {
+      if (j.state === "cancelled") { if (tickets) del(`/api/upload/${tickets[i]}`); }
+      else if (tickets) update(j, { state: "queued", ticket: tickets[i] });
+      else update(j, { state: "failed", message });
+    });
+    pump();
+  }
+
+  function pump() {
+    const busy = jobs.filter(j => j.state === "sending").length;
+    jobs.filter(j => j.state === "queued").slice(0, Math.max(0, PARALLEL - busy)).forEach(send);
+  }
+
+  async function send(job) {
+    update(job, { state: "sending", message: null, speed: 0 });
+    for (let tries = 0; job.state === "sending"; tries++) {
+      const before = job.sent;
+      const r = await put(job);
+      if (job.state !== "sending") break;
+      if (r.status === 200) {
+        const name = JSON.parse(r.body).name;
+        update(job, { state: "done", message: name === job.file.name ? null : () => name });
+      } else if ([400, 401, 403, 507].includes(r.status)) {
+        update(job, { state: "failed", ticket: null, message: null });
+      } else {
+        // The connection broke. The phone keeps what it has: ask how much and go on from there.
+        if (job.sent > before) tries = 0;
+        if (tries >= 10) { update(job, { state: "failed", message: null }); break; }
+        update(job, { message: () => t("resuming", size(job.sent)) });
+        await sleep(Math.min(15000, 500 * 2 ** tries));
+        try {
+          const p = await api(`/api/upload/${job.ticket}`);
+          if (p.ok) job.sent = (await p.json()).received;
+          else if (p.status === 404 || p.status === 401) update(job, { state: "failed", ticket: null, message: null });
+        } catch { /* still away */ }
+      }
     }
+    pump();
+  }
 
-    const t0 = Date.now();
-    dlState[id] = { active: true, pct: 0, loaded: 0, total: f.size, speed: "", done: false, err: false };
-    renderOutboxInPlace(lastState?.outbox || []);
-
-    const xhr = new XMLHttpRequest();
-    xhr.open("GET", url);
-    xhr.responseType = "blob";
-    xhr.onprogress = e => {
-      const tot = e.lengthComputable ? e.total : (f.size || e.loaded);
-      const pct = tot > 0 ? Math.min(100, (e.loaded / tot) * 100) : 0;
-      const secs = (Date.now() - t0) / 1000;
-      dlState[id] = {
-        active: true, pct, loaded: e.loaded, total: tot,
-        speed: secs > 0.3 ? `${fmt(e.loaded / secs)}/s` : "",
-        done: false, err: false,
+  /** Sends the rest of the file. XMLHttpRequest, because fetch cannot tell how much has gone out. */
+  function put(job) {
+    return new Promise(resolve => {
+      const xhr = job.xhr = new XMLHttpRequest();
+      const from = job.sent, start = performance.now();
+      xhr.open("PUT", `/api/upload/${job.ticket}?offset=${from}`);
+      xhr.upload.onprogress = e => {
+        if (job.state !== "sending") return;
+        const secs = (performance.now() - start) / 1000;
+        update(job, { sent: from + e.loaded, message: null, speed: secs > 0.5 ? e.loaded / secs : 0 });
       };
-      renderOutboxInPlace(lastState?.outbox || []);
-    };
-    xhr.onload = () => {
-      if (xhr.status === 200) {
-        const blobUrl = URL.createObjectURL(xhr.response);
-        const a = document.createElement("a");
-        a.href = blobUrl; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
-        showBrowserNote();
-        dlState[id] = { active: false, pct: 100, loaded: f.size, total: f.size, speed: "", done: true, err: false };
-        renderOutboxInPlace(lastState?.outbox || []);
-        scheduleStateResync();
-      } else if (xhr.status === 401) {
-        delete dlState[id]; showLogin(T("pinAgain"));
-      } else {
-        dlState[id] = { active: false, pct: 0, loaded: 0, total: f.size, speed: "", done: false, err: true };
-        renderOutboxInPlace(lastState?.outbox || []);
-      }
-    };
-    xhr.onerror = () => {
-      dlState[id] = { active: false, pct: 0, loaded: 0, total: f.size, speed: "", done: false, err: true };
-      renderOutboxInPlace(lastState?.outbox || []);
-    };
-    xhr.send();
+      xhr.onloadend = () => resolve({ status: xhr.status, body: xhr.responseText });
+      xhr.send(from ? job.file.slice(from) : job.file);
+    });
   }
 
-  $("#outbox").addEventListener("click", e => {
-    const btn = e.target.closest("[data-dl]");
-    if (btn) downloadOutboxFile(btn.dataset.dl);
+  function cancel(job) {
+    const asked = job.state === "asking" ? job.question : null;
+    update(job, { state: "cancelled" });
+    if (asked && asked.batch.every(j => j.state === "cancelled")) asked.control.abort();
+    if (job.xhr) job.xhr.abort();
+    if (job.ticket) { del(`/api/upload/${job.ticket}`); job.ticket = null; }
+  }
+
+  function again(job) {
+    if (job.ticket) { update(job, { state: "queued" }); pump(); } // the phone may still have a part
+    else ask([job]);
+  }
+
+  $("clearQueue").onclick = () => {
+    jobs.filter(finished).forEach(j => { j.row.remove(); jobs.splice(jobs.indexOf(j), 1); });
+    show($("clearQueue"), false);
+  };
+  window.addEventListener("beforeunload", e => { if (jobs.some(j => !finished(j))) e.preventDefault(); });
+
+  // Files can be chosen, dropped (also whole folders) or pasted.
+  $("drop").onclick = () => $("picker").click();
+  $("picker").onchange = () => { addJobs([...$("picker").files]); $("picker").value = ""; };
+
+  /** All files in a dropped folder, at any depth. */
+  async function filesIn(entry) {
+    if (entry.isFile) return [await new Promise((ok, no) => entry.file(ok, no))];
+    const reader = entry.createReader(), all = [];
+    for (;;) { // the browser hands out at most 100 entries at a time
+      const some = await new Promise((ok, no) => reader.readEntries(ok, no));
+      if (!some.length) return all;
+      for (const e of some) all.push(...await filesIn(e));
+    }
+  }
+  const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  const over = on => document.body.classList.toggle("over", on);
+  addEventListener("dragover", e => { if (hasFiles(e)) { e.preventDefault(); over(true); } });
+  addEventListener("dragleave", e => { if (!e.relatedTarget) over(false); });
+  addEventListener("drop", async e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    over(false);
+    if (!state || $("app").hidden) return;
+    // Taken now: the browser empties the list as soon as this function waits.
+    const plain = [...e.dataTransfer.files];
+    const entries = [...e.dataTransfer.items].filter(i => i.kind === "file").map(i => i.webkitGetAsEntry && i.webkitGetAsEntry());
+    try {
+      const files = entries.every(Boolean) ? (await Promise.all(entries.map(filesIn))).flat() : plain;
+      addJobs(files);
+    } catch { addJobs(plain); }
+  });
+  addEventListener("paste", e => {
+    const files = [...e.clipboardData.files];
+    if (!files.length || !state || $("app").hidden) return;
+    e.preventDefault();
+    const stamp = new Date().toLocaleString("sv").replace(/[-:]/g, "").replace(" ", "_");
+    // Every pasted screenshot is called "image.png"; give it a name of its own.
+    addJobs(files.map(f => (/^image\.\w+$/.test(f.name) ? new File([f], f.name.replace("image", `paste_${stamp}`), { type: f.type }) : f)));
   });
 
-  $("#clearOutboxBtn").onclick = async () => {
-    // Only files already downloaded; files still waiting (or downloading) stay in the list
-    const r = await fetch("/api/outbox?done=1", { method: "DELETE" }).catch(() => null);
-    if (r && r.status === 401) showLogin(T("pinAgain"));
-  };
-  $("#clearReceivedBtn").onclick = async () => {
-    const r = await fetch("/api/received", { method: "DELETE" }).catch(() => null);
-    if (r && r.status === 401) showLogin(T("pinAgain"));
-  };
-  $("#clearNotesBtn").onclick = async () => {
-    const r = await fetch("/api/text", { method: "DELETE" }).catch(() => null);
-    if (r && r.status === 401) showLogin(T("pinAgain"));
-  };
-
-  // ---- Notes Interactions ----
-  $("#notes").addEventListener("click", async e => {
-    const c = e.target.closest("[data-copy]");
-    const d = e.target.closest("[data-del]");
-    if (c) {
-      const n = (lastState?.notes || []).find(x => x.id === c.dataset.copy);
-      if (!n) return;
-      try { await navigator.clipboard.writeText(n.text); }
-      catch {
-        const ta = document.createElement("textarea"); ta.value = n.text;
-        document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
-      }
-      c.textContent = T("copied");
-      setTimeout(() => { c.textContent = T("copy"); }, 1200);
-    }
-    if (d) {
-      await fetch("/api/text/" + encodeURIComponent(d.dataset.del), { method: "DELETE" }).catch(() => {});
-    }
-  });
+  // ------------------------------------------------------------------- text
 
   async function sendText() {
-    const v = $("#txt").value.trim();
-    if (!v) return;
-    const r = await fetch("/api/text", {
-      method: "POST",
-      headers: { "Content-Type": "text/plain; charset=utf-8" },
-      body: v,
-    }).catch(() => null);
-    if (r && r.ok) $("#txt").value = "";
-    else if (r && r.status === 401) showLogin(T("pinAgain"));
-  }
-  $("#sendTxt").onclick = sendText;
-  $("#txt").addEventListener("keydown", e => { if (e.key === "Enter" && e.ctrlKey) sendText(); });
-
-  // ---- Upload Queue with Cancel, Retry & Clear Done ----
-  const drop = $("#drop");
-  drop.onclick = () => $("#picker").click();
-  $("#picker").onchange = e => { enqueueFiles(e.target.files); e.target.value = ""; };
-  ["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
-  ["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
-  drop.addEventListener("drop", e => enqueueFiles(e.dataTransfer.files));
-  window.addEventListener("dragover", e => e.preventDefault());
-  window.addEventListener("drop", e => {
-    e.preventDefault();
-    if (e.target !== drop && !drop.contains(e.target) && e.dataTransfer?.files?.length) {
-      enqueueFiles(e.dataTransfer.files);
-    }
-  });
-
-  function updateClearQueueVisibility() {
-    const hasFinished = uploadQueue.some(j => j.status === "done" || j.status === "failed" || j.status === "cancelled");
-    $("#clearQueueBtn").classList.toggle("hidden", !hasFinished);
-  }
-  $("#clearQueueBtn").onclick = () => {
-    for (let i = uploadQueue.length - 1; i >= 0; i--) {
-      const j = uploadQueue[i];
-      if (j.status === "done" || j.status === "failed" || j.status === "cancelled") {
-        j.el.remove();
-        uploadQueue.splice(i, 1);
-      }
-    }
-    updateClearQueueVisibility();
-  };
-
-  function enqueueFiles(fileList) {
-    for (const file of fileList) {
-      if (file.size === 0 && !file.type) continue;
-      const el = document.createElement("div");
-      el.className = "row";
-      const id = uploadSeq++;
-      el.innerHTML = `<div class="row-info">
-        <div class="row-name">${esc(file.name)}</div>
-        <div class="bar"><i></i></div>
-        <div class="sub q-status">${fmt(file.size)} — ${T("queued")}</div>
-      </div>
-      <div class="row-actions">
-        <button class="btn small ghost q-act" type="button">${T("cancel")}</button>
-      </div>`;
-      $("#queue").prepend(el);
-      const job = { id, file, el, status: "queued", xhr: null, abortCtrl: null };
-      el.querySelector(".q-act").onclick = () => onJobAction(job);
-      uploadQueue.push(job);
-    }
-    pumpQueue();
-  }
-
-  function onJobAction(job) {
-    if (job.status === "queued") {
-      job.status = "cancelled";
-      setJobUi(job, 0, "var(--muted)", T("cancelled"), "retry");
-      updateClearQueueVisibility();
-    } else if (job.status === "running") {
-      job.status = "cancelled";
-      try { job.abortCtrl?.abort(); } catch {}
-      try { job.xhr?.abort(); } catch {}
-      setJobUi(job, 0, "var(--muted)", T("cancelled"), "retry");
-      updateClearQueueVisibility();
-    } else if (job.status === "failed" || job.status === "cancelled") {
-      job.status = "queued";
-      setJobUi(job, 0, "var(--blue)", `${fmt(job.file.size)} — ${T("queued")}`, "cancel");
-      pumpQueue();
-    }
-  }
-
-  function setJobUi(job, pct, color, msg, actionMode, statusClass = "") {
-    const bar = job.el.querySelector(".bar i");
-    const sub = job.el.querySelector(".q-status");
-    const btn = job.el.querySelector(".q-act");
-    bar.style.width = `${pct.toFixed(1)}%`;
-    bar.style.background = color;
-    sub.className = "sub q-status" + (statusClass ? " " + statusClass : "");
-    sub.textContent = msg;
-    if (actionMode === "hide") {
-      btn.classList.add("hidden");
-    } else if (actionMode === "retry") {
-      btn.classList.remove("hidden");
-      btn.textContent = T("retry");
-    } else {
-      btn.classList.remove("hidden");
-      btn.textContent = T("cancel");
-    }
-  }
-
-  let pumpBusy = false;
-  async function pumpQueue() {
-    if (pumpBusy) return;
-    const job = uploadQueue.find(j => j.status === "queued");
-    if (!job) return;
-    pumpBusy = true;
-    activeUploadCount++;
-    job.status = "running";
-
+    const text = $("text").value.trim();
+    if (!text) return;
     try {
-      // Step 1: Request Accept/Reject approval on phone
-      setJobUi(job, 0, "var(--warn)", T("waitingApprove"), "cancel", "warn");
-      const ctrl = new AbortController();
-      job.abortCtrl = ctrl;
-      const reqResp = await fetch("/api/upload-request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: job.file.name, size: job.file.size }),
-        signal: ctrl.signal,
-      });
-      job.abortCtrl = null;
-      if (job.status === "cancelled") return;
-      if (reqResp.status === 401) {
-        job.status = "failed";
-        setJobUi(job, 0, "var(--err)", T("pinAgain"), "retry", "err");
-        showLogin(T("pinAgain"));
-        return;
-      }
-      const approval = await reqResp.json();
-      if (!approval.accepted) {
-        job.status = "failed";
-        setJobUi(job, 0, "var(--err)", T("rejected"), "retry", "err");
-        return;
-      }
+      const r = await api("/api/text", { method: "POST", body: text });
+      if (r.ok) $("text").value = "";
+      else if (r.status !== 401) toast(t("failed"));
+    } catch { toast(t("noContact")); }
+  }
+  $("sendText").onclick = sendText;
+  $("text").addEventListener("keydown", e => { if (e.key === "Enter" && e.ctrlKey) sendText(); });
 
-      // Step 2: Stream file bytes via PUT /api/upload
-      await new Promise(resolve => {
-        const xhr = new XMLHttpRequest();
-        job.xhr = xhr;
-        const t0 = Date.now();
-        const url = `/api/upload?name=${encodeURIComponent(job.file.name)}&reqId=${encodeURIComponent(approval.reqId)}`;
-        xhr.open("PUT", url);
-        xhr.setRequestHeader("Content-Type", job.file.type || "application/octet-stream");
-        xhr.upload.onprogress = e => {
-          if (job.status === "cancelled") return;
-          const tot = e.lengthComputable ? e.total : job.file.size;
-          const pct = tot > 0 ? Math.min(100, (e.loaded / tot) * 100) : 0;
-          const secs = (Date.now() - t0) / 1000;
-          const spd = secs > 0.3 ? ` — ${fmt(e.loaded / secs)}/s` : "";
-          setJobUi(job, pct, "var(--blue)", `${T("uploading")} ${pct.toFixed(0)}% (${fmt(e.loaded)} / ${fmt(tot)})${spd}`, "cancel");
-        };
-        xhr.onload = () => {
-          job.xhr = null;
-          if (job.status === "cancelled") { resolve(); return; }
-          if (xhr.status === 200) {
-            let finalName = job.file.name;
-            try { finalName = JSON.parse(xhr.responseText).name || finalName; } catch {}
-            const renamed = finalName !== job.file.name ? ` (${finalName})` : "";
-            job.status = "done";
-            setJobUi(job, 100, "var(--ok)", `${T("sentOk")}${renamed}`, "hide", "ok");
-          } else if (xhr.status === 401) {
-            job.status = "failed";
-            setJobUi(job, 0, "var(--err)", T("pinAgain"), "retry", "err");
-            showLogin(T("pinAgain"));
-          } else {
-            job.status = "failed";
-            setJobUi(job, 0, "var(--err)", T("uploadFail"), "retry", "err");
-          }
-          resolve();
-        };
-        xhr.onerror = xhr.onabort = () => {
-          job.xhr = null;
-          if (job.status !== "cancelled") {
-            job.status = "failed";
-            setJobUi(job, 0, "var(--err)", T("uploadFail"), "retry", "err");
-          }
-          resolve();
-        };
-        xhr.send(job.file);
-      });
-    } catch {
-      if (job.status !== "cancelled") {
-        job.status = "failed";
-        setJobUi(job, 0, "var(--err)", T("uploadFail"), "retry", "err");
-      }
-    } finally {
-      activeUploadCount = Math.max(0, activeUploadCount - 1);
-      pumpBusy = false;
-      updateClearQueueVisibility();
-      pumpQueue();
-    }
+  // ------------------------------------------------------------ MB register
+
+  let mbOnlyOut = true;
+
+  async function loadRegister() {
+    try {
+      const r = await api("/api/mb");
+      if (r.ok) { register = await r.json(); drawRegister(); }
+    } catch { /* the live connection brings it */ }
   }
 
-  window.addEventListener("beforeunload", e => {
-    if (activeUploadCount > 0) { e.preventDefault(); e.returnValue = ""; }
-  });
+  function drawRegister() {
+    const m = register;
+    if (!m) return;
+    const out = new Set(m.givenIds);
+    $("mbOut").textContent = t("mbOut", m.givenCount);
+    $("mbIn").textContent = t("mbIn", m.withMeCount);
+    $("mbAll").textContent = t("mbAll", m.totalBooks);
 
-  // ---- MB Register Rendering ----
-  function mbVerifyText(r) {
-    const p = [];
-    if (r.pinVerified) p.push(T("vPin"));
-    if (r.signatureFile) p.push(T("vSig"));
-    if (r.photoFile) p.push(T("vPh"));
-    return p.length ? "✓ " + p.join(" + ") : T("vMan");
-  }
+    const picked = m.books.some(b => b.mbNumber === $("mbPick").value) ? $("mbPick").value : "";
+    list("mbPick", [{ mbNumber: "", workName: "", n: m.books.length }, ...m.books], b =>
+      el("option", { value: b.mbNumber }, b.mbNumber ? `MB ${b.mbNumber}${b.workName ? " — " + b.workName : ""}` : t("mbEvery", b.n)));
+    $("mbPick").value = picked;
+    const query = new URLSearchParams({ lang, ...(picked && { mb: picked }) });
+    $("mbCsv").href = `/api/mb/csv?${query}`;
+    $("mbPrint").href = `/api/mb/report?${query}`;
 
-  function renderMb(m, force) {
-    const sig = JSON.stringify(m) + lang + mbMode + selectedMb + ($("#mbSearch").value || "");
-    if (!force && sig === renderMb.lastSig) return;
-    renderMb.lastSig = sig;
-
-    $("#mbStatIss").textContent = T("mbIssStat")(m.givenCount || 0);
-    $("#mbStatRet").textContent = T("mbRetStat")(m.withMeCount || 0);
-    $("#mbStatTot").textContent = T("mbTotStat")(m.totalBooks || 0);
-    $("#mbFiltIss").classList.toggle("ghost", mbMode !== "issued");
-    $("#mbFiltAll").classList.toggle("ghost", mbMode !== "all");
-
-    const books = m.books || [];
-    $("#mbPicker").innerHTML = [`<option value="">${esc(T("mbAllBooks"))} (${books.length})</option>`]
-      .concat(books.map(b => `<option value="${esc(b.mbNumber)}"${b.mbNumber === selectedMb ? " selected" : ""}>MB ${esc(b.mbNumber)}${b.workName ? " — " + esc(b.workName) : ""}</option>`))
-      .join("");
-    updateMbExportLinks();
-
-    const givenSet = new Set(m.givenIds || []);
-    const q = ($("#mbSearch").value || "").trim().toLowerCase();
-    let list = (m.records || []).filter(r => {
-      if (selectedMb && (r.mbNumber || "").toLowerCase() !== selectedMb.toLowerCase()) return false;
-      if (!selectedMb && mbMode === "issued" && !givenSet.has(r.id)) return false;
-      return true;
-    });
-    if (q) {
-      list = list.filter(r =>
-        (r.mbNumber || "").toLowerCase().includes(q) ||
-        (r.workName || "").toLowerCase().includes(q) ||
-        (r.personName || "").toLowerCase().includes(q) ||
-        (r.designation || "").toLowerCase().includes(q) ||
-        (r.remarks || "").toLowerCase().includes(q)
-      );
-    }
-
-    if (!list.length) {
-      $("#mbBody").innerHTML = `<div class="empty">${mbMode === "issued" && !selectedMb && !q ? T("mbEmptyIss") : T("mbEmpty")}</div>`;
+    const outOnly = mbOnlyOut && !picked;
+    $("mbNow").classList.toggle("ghost", !outOnly);
+    $("mbHist").classList.toggle("ghost", outOnly);
+    const words = $("mbFind").value.trim().toLowerCase();
+    const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    const rows = m.records.filter(r =>
+      (picked ? same(r.mbNumber, picked) : !outOnly || out.has(r.id)) &&
+      (!words || [r.mbNumber, r.workName, r.personName, r.designation, r.phone, r.remarks].some(x => x.toLowerCase().includes(words))));
+    if (!rows.length) {
+      $("mbTable").replaceChildren(el("div", { class: "empty" }, t(outOnly && !words ? "mbNoneOut" : "mbNone")));
       return;
     }
-
-    const cols = T("mbCols");
-    const rows = list.map(r => {
-      const iss = r.action === "ISSUE";
-      const activeIss = iss && givenSet.has(r.id);
-      const badgeCls = activeIss ? "iss" : (iss ? "past" : "ret");
-      const badgeTxt = activeIss ? T("mbIssued") : (iss ? T("mbIssuedPast") : T("mbReturned"));
-      const badge = `<span class="badge ${badgeCls}">${badgeTxt}</span>`;
-      const person = `<b>${esc(r.personName)}</b>` +
-        (r.designation ? `<div class="sub">${esc(r.designation)}</div>` : "") +
-        (r.phone ? `<div class="sub">${esc(r.phone)}</div>` : "");
-      let proof = "";
-      if (r.signatureFile) proof += `<img class="thumb-sig" src="/api/mb/file/${encodeURIComponent(r.signatureFile)}" data-zoom="/api/mb/file/${encodeURIComponent(r.signatureFile)}" alt="sig">`;
-      if (r.photoFile) proof += `<img class="thumb-ph" src="/api/mb/file/${encodeURIComponent(r.photoFile)}" data-zoom="/api/mb/file/${encodeURIComponent(r.photoFile)}" alt="photo">`;
-      if (!proof) proof = "—";
-      return `<tr>
-        <td><b>${esc(r.mbNumber)}</b>${r.workName ? `<div class="sub">${esc(r.workName)}</div>` : ""}${r.receiptCode ? `<div class="sub">${esc(r.receiptCode)}</div>` : ""}</td>
-        <td>${badge}</td>
-        <td>${person}</td>
-        <td style="white-space:nowrap">${esc(fullDt(r.timestamp))}</td>
-        <td><span class="${r.pinVerified ? "ok" : "sub"}">${esc(mbVerifyText(r))}</span></td>
-        <td>${proof}</td>
-        <td>${esc(r.remarks || "—")}</td>
-      </tr>`;
-    }).join("");
-    $("#mbBody").innerHTML = `<table class="mb"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+    const picture = name => name && el("button", {
+      class: "thumb", type: "button", "aria-label": t("cPic"),
+      onclick: () => { $("zoomImg").src = `/api/mb/file/${encodeURIComponent(name)}`; show($("zoom"), true); },
+    }, el("img", { src: `/api/mb/file/${encodeURIComponent(name)}`, alt: "", loading: "lazy" }));
+    $("mbTable").replaceChildren(el("table", {},
+      el("thead", {}, el("tr", {}, ["cNo", "cState", "cWho", "cWhen", "cProof", "cPic", "cNote"].map(c => el("th", {}, t(c))))),
+      el("tbody", {}, rows.map(r => {
+        const [word, cls] = out.has(r.id) ? ["mbNow", "warn"] : r.action === "ISSUE" ? ["given", "past"] : ["returned", "ok"];
+        const proof = [r.pinVerified && t("vPin"), r.signatureFile && t("vSig"), r.photoFile && t("vPhoto")].filter(Boolean);
+        const pictures = [picture(r.signatureFile), picture(r.photoFile)].filter(Boolean);
+        return el("tr", {},
+          el("td", {}, el("b", {}, r.mbNumber), el("div", { class: "sub" }, r.workName), el("div", { class: "sub" }, r.receiptCode)),
+          el("td", {}, el("span", { class: `tag nowrap ${cls}` }, t(word))),
+          el("td", {}, el("b", {}, r.personName), el("div", { class: "sub" }, [r.designation, r.phone].filter(Boolean).join(" · "))),
+          el("td", { class: "nowrap" }, dateTime(r.timestamp)),
+          el("td", {}, proof.length ? el("b", { class: "ok" }, "✓ " + proof.join(" + ")) : t("vNone"), r.edited ? el("div", { class: "sub warn" }, t("edited")) : null),
+          el("td", { class: "nowrap" }, pictures.length ? pictures : "—"),
+          el("td", {}, r.remarks || "—"));
+      }))));
   }
+  $("mbNow").onclick = () => { mbOnlyOut = true; $("mbPick").value = ""; drawRegister(); };
+  $("mbHist").onclick = () => { mbOnlyOut = false; drawRegister(); };
+  $("mbPick").onchange = drawRegister;
+  $("mbFind").oninput = drawRegister;
+  const unzoom = () => show($("zoom"), false);
+  $("zoom").onclick = unzoom;
+  addEventListener("keydown", e => { if (e.key === "Escape") unzoom(); });
 
-  $("#mbFiltIss").onclick = () => { mbMode = "issued"; selectedMb = ""; if (lastMb) renderMb(lastMb, true); };
-  $("#mbFiltAll").onclick = () => { mbMode = "all"; if (lastMb) renderMb(lastMb, true); };
-  $("#mbPicker").onchange = e => { selectedMb = e.target.value; if (selectedMb) mbMode = "all"; if (lastMb) renderMb(lastMb, true); };
-  $("#mbSearch").addEventListener("input", () => { if (lastMb) renderMb(lastMb, true); });
+  // -------------------------------------------------------- looks and language
 
-  $("#mbBody").addEventListener("click", e => {
-    const img = e.target.closest("[data-zoom]");
-    if (img) {
-      $("#modalImg").src = img.dataset.zoom;
-      $("#modal").classList.remove("hidden");
-    }
-  });
-  $("#modal").onclick = () => $("#modal").classList.add("hidden");
-  window.addEventListener("keydown", e => { if (e.key === "Escape") $("#modal").classList.add("hidden"); });
+  function applyLook() {
+    document.documentElement.lang = lang;
+    document.documentElement.classList.toggle("dark", dark);
+    document.querySelectorAll("[data-t]").forEach(e => { e.textContent = t(e.dataset.t); });
+    document.querySelectorAll("[data-ph]").forEach(e => { e.placeholder = t(e.dataset.ph); });
+    document.querySelectorAll("[data-label]").forEach(e => { e.setAttribute("aria-label", t(e.dataset.label)); });
+    $("langBtn").textContent = lang === "en" ? "हिंदी" : "English";
+    $("themeBtn").textContent = t(dark ? "light" : "dark");
+    $("soundBtn").textContent = mute ? "🔕" : "🔔";
+    $("soundBtn").title = t("sound");
+    $("soundBtn").setAttribute("aria-label", t("sound"));
+    $("soundBtn").setAttribute("aria-pressed", String(!mute));
+    if (state && !$("app").hidden) { draw(); online(!!live); drawRegister(); }
+    jobs.forEach(j => update(j, {}));
+  }
+  $("langBtn").onclick = () => { lang = lang === "en" ? "hi" : "en"; pref.set("fs-lang", lang); applyLook(); };
+  $("themeBtn").onclick = () => { dark = !dark; pref.set("fs-theme", dark ? "dark" : "light"); applyLook(); };
+  $("soundBtn").onclick = () => { mute = !mute; pref.set("fs-mute", mute ? "1" : "0"); applyLook(); };
 
-  // ---- Boot ----
-  applySoundIcon();
-  applyLang();
-  fetchStateOnce(true);
+  applyLook();
+  connect();
 })();

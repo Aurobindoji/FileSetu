@@ -1,11 +1,8 @@
 package app.filesetu.mb
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import app.filesetu.core.Formatters
+import app.filesetu.core.SafeFile
+import app.filesetu.transfer.PinGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -21,834 +18,336 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.UUID
+import java.util.zip.ZipInputStream
 
 /**
- * Thread-safe, off-main-thread Measurement Book repository with:
- * - 100% disk compatibility with filesDir/mb/{records.json, books.json, persons.json, sig_*.png, photo_*.jpg}
- * - Resilient item-by-item JSON parsing + automatic .bak safety backups
- * - Camera temp files isolated in cacheDir/mb_camera/ (never exposed over HTTP)
- * - Collision-safe book/person renames and atomic multi-entity saves
+ * The measurement-book register in [dir]: `records.json`, `books.json`, `persons.json` and the
+ * signature and photo files, in the format of every earlier version.
  */
 class MbRepository(
-    private val ctx: Context,
-    private val scope: CoroutineScope,
+    private val dir: File,
+    private val cameraDir: File,
+    scope: CoroutineScope,
+    clock: () -> Long,
+    /** Shrinks a camera picture into the register; false when it cannot be read. */
+    private val shrinkPhoto: (from: File, to: File) -> Boolean,
 ) {
-    private val mutex = Mutex()
-    private val mbDir: File = File(ctx.filesDir, DIR_NAME).apply { mkdirs() }
-    private val cameraCacheDir: File = File(ctx.cacheDir, CAMERA_CACHE_DIR).apply { mkdirs() }
-
-    private val recordsFile = File(mbDir, "records.json")
-    private val booksFile = File(mbDir, "books.json")
-    private val personsFile = File(mbDir, "persons.json")
+    private val lock = Mutex()
+    private val recordsFile = SafeFile(File(dir, "records.json"))
+    private val booksFile = SafeFile(File(dir, "books.json"))
+    private val personsFile = SafeFile(File(dir, "persons.json"))
+    private val autoDir = File(dir, "auto_backup")
+    private val guard = PinGuard(clock) {}
 
     private val _state = MutableStateFlow(MbState())
     val state: StateFlow<MbState> = _state.asStateFlow()
 
-    private val _changeEvents = MutableSharedFlow<String>(
-        extraBufferCapacity = 16,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST,
-    )
-    val changeEvents: SharedFlow<String> = _changeEvents.asSharedFlow()
+    private val _changes = MutableSharedFlow<Unit>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val changes: SharedFlow<Unit> = _changes.asSharedFlow()
 
     init {
-        scope.launch(Dispatchers.IO) {
-            cleanupCameraCache()
-            loadAllInternal()
+        scope.launch(Dispatchers.IO) { change { it } }
+        scope.launch(Dispatchers.IO) { cleanCamera() }
+    }
+
+    // ---- reading and saving
+
+    private fun loadAll(): MbState = MbState(
+        loaded = true,
+        records = recordsFile.load { MbJson.records(JSONArray(it)) }.orEmpty(),
+        books = booksFile.load { MbJson.books(JSONArray(it)) }.orEmpty(),
+        persons = personsFile.load { MbJson.persons(JSONArray(it)) }.orEmpty(),
+    )
+
+    /**
+     * The only way to change the register. The files are read before the first change, whoever comes
+     * first: a new entry must never be saved over a register that was not loaded yet. What cannot
+     * be saved is not shown either.
+     */
+    private suspend fun change(f: (MbState) -> MbState?): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            var cur = _state.value
+            if (!cur.loaded) {
+                cur = loadAll()
+                _state.value = cur
+                runCatching { autoBackup(cur) }
+            }
+            val next = f(cur) ?: return@withLock false
+            // Persons and books first: an entry without its person is worse than a person without an entry.
+            if (next.persons !== cur.persons) personsFile.save(MbJson.ofPersons(next.persons).toString())
+            if (next.books !== cur.books) booksFile.save(MbJson.ofBooks(next.books).toString())
+            if (next.records != cur.records) recordsFile.save(MbJson.ofRecords(next.records).toString())
+            _state.value = next
+            _changes.tryEmit(Unit)
+            true
         }
     }
 
-    fun mbDir(): File = mbDir
+    private fun MbState.with(
+        records: List<MbRecord> = this.records,
+        books: List<MbBook> = this.books,
+        persons: List<PersonProfile> = this.persons,
+    ) = MbState(true, records, books, persons)
 
-    fun createCameraTempFile(): File {
-        cameraCacheDir.mkdirs()
-        return File(cameraCacheDir, "cam_${System.currentTimeMillis()}.jpg")
+    /** Replaces the first match, or adds a new item in front. */
+    private fun <T> List<T>.upsert(match: (T) -> Boolean, make: (old: T?) -> T): List<T> {
+        val i = indexOfFirst(match)
+        return if (i < 0) listOf(make(null)) + this else toMutableList().also { it[i] = make(this[i]) }
     }
 
-    fun cleanupCameraCache() {
-        runCatching {
-            if (cameraCacheDir.exists()) {
-                val cutoff = System.currentTimeMillis() - 60 * 60_000L
-                cameraCacheDir.listFiles()?.forEach { f ->
-                    if (f.lastModified() < cutoff) f.delete()
-                }
-            }
-            // Clean up any legacy tmp_photo_*.jpg left in filesDir/mb/ by older versions
-            mbDir.listFiles()?.forEach { f ->
-                if (f.name.startsWith("tmp_photo_")) f.delete()
-            }
-        }
+    private fun sameKey(a: String, b: String) = MbCrypto.norm(a) == MbCrypto.norm(b)
+
+    // ---- pictures
+
+    fun mediaFile(name: String): File? = File(dir, name).takeIf { MbJson.isPictureName(name) && it.isFile }
+
+    fun newCameraFile(): File {
+        cameraDir.mkdirs()
+        return File(cameraDir, "cam_${System.currentTimeMillis()}.jpg")
     }
 
-    private fun isOwnMediaName(name: String, prefix: String): Boolean =
-        name.isNotBlank() && SAFE_MEDIA_RE.matches(name) && name.startsWith(prefix) && !name.contains("..")
-
-    fun resolveMediaFile(name: String): File? {
-        if (!SAFE_MEDIA_RE.matches(name)) return null
-        if (!name.startsWith("sig_") && !name.startsWith("photo_")) return null
-        val file = File(mbDir, name)
-        return if (file.exists() && file.isFile) file else null
+    private fun cleanCamera() {
+        val hourAgo = System.currentTimeMillis() - 3_600_000
+        cameraDir.listFiles()?.filter { it.lastModified() < hourAgo }?.forEach { it.delete() }
+        dir.listFiles()?.filter { it.name.startsWith("tmp_photo_") }?.forEach { it.delete() }
     }
 
-    fun checkDuplicate(mbNumber: String, action: MbAction, personName: String): DuplicateWarning? {
-        val mb = mbNumber.trim()
-        if (mb.isEmpty()) return null
-        val latest = _state.value.latestRecordForMb(mb) ?: return null
-        val whenStr = Formatters.formatFullDateTime(latest.timestamp)
-        val samePerson = personName.isNotBlank() &&
-            MbCrypto.norm(personName) == MbCrypto.norm(latest.personName)
+    // ---- handovers
 
-        return when (action) {
-            MbAction.ISSUE -> {
-                if (latest.action == MbAction.ISSUE) {
-                    if (samePerson) {
-                        DuplicateWarning(
-                            key = "dup_iss_same|${MbCrypto.norm(mb)}|${MbCrypto.norm(personName)}|${latest.id}",
-                            messageHi = "⚠ सावधान! MB $mb पूर्व में ही ${latest.personName} को $whenStr को दी जा चुकी है और अभी वापस नहीं आई है!",
-                            messageEn = "⚠ Warning! MB $mb was ALREADY given to ${latest.personName} on $whenStr and has not been returned yet!",
-                            isSamePerson = true,
-                        )
-                    } else {
-                        DuplicateWarning(
-                            key = "dup_iss_other|${MbCrypto.norm(mb)}|${latest.id}",
-                            messageHi = "⚠ MB $mb अभी ${latest.personName} के पास है ($whenStr को दी गई थी) और अभी वापस नहीं मिली है।",
-                            messageEn = "⚠ MB $mb is currently with ${latest.personName} (given on $whenStr) and has not been returned yet.",
-                            isSamePerson = false,
-                        )
-                    }
-                } else null
-            }
-            MbAction.RETURN -> {
-                if (latest.action == MbAction.RETURN) {
-                    if (samePerson) {
-                        DuplicateWarning(
-                            key = "dup_ret_same|${MbCrypto.norm(mb)}|${MbCrypto.norm(personName)}|${latest.id}",
-                            messageHi = "⚠ सावधान! MB $mb पूर्व में ही ${latest.personName} से $whenStr को वापस ली जा चुकी है!",
-                            messageEn = "⚠ Warning! MB $mb was ALREADY returned by ${latest.personName} on $whenStr!",
-                            isSamePerson = true,
-                        )
-                    } else {
-                        DuplicateWarning(
-                            key = "dup_ret_other|${MbCrypto.norm(mb)}|${latest.id}",
-                            messageHi = "⚠ MB $mb पहले से ही आपके पास वापस आ चुकी है (${latest.personName} से $whenStr को मिली थी)।",
-                            messageEn = "⚠ MB $mb is already back with you (returned by ${latest.personName} on $whenStr).",
-                            isSamePerson = false,
-                        )
-                    }
-                } else null
-            }
-        }
-    }
-
-    suspend fun addRecord(input: MbEntryInput): MbRecord = withContext(Dispatchers.IO) {
+    suspend fun addRecord(e: MbEntryInput): MbRecord {
         val id = UUID.randomUUID().toString().replace("-", "").take(10)
         val now = System.currentTimeMillis()
-        val mbNum = input.mbNumber.trim()
-        val work = input.workName.trim()
-        val person = input.personName.trim()
-        val desig = input.designation.trim()
-        val phone = input.phone.trim()
-        val remarks = input.remarks.trim()
-
-        // Compress signature and photo off the main thread BEFORE acquiring lock
-        val sigName = input.signatureBitmap?.let { bmp ->
-            val name = "sig_$id.png"
-            val target = File(mbDir, name)
-            runCatching {
-                FileOutputStream(target).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 95, out) }
-                name
-            }.getOrNull()
-        }
-
-        val photoName = input.tempPhotoFile?.takeIf { it.exists() && it.length() > 0 }?.let { raw ->
-            val name = "photo_$id.jpg"
-            val target = File(mbDir, name)
-            val ok = compressPhotoWithExif(raw, target)
-            runCatching { raw.delete() }
-            if (ok) name else null
-        }
-
-        val receipt = MbCrypto.receiptCode(id, mbNum, person, now)
-        val record = MbRecord(
-            id = id,
-            mbNumber = mbNum,
-            workName = work,
-            action = input.action,
-            personName = person,
-            designation = desig,
-            phone = phone,
-            remarks = remarks,
-            timestamp = now,
-            signatureFile = sigName,
-            photoFile = photoName,
-            pinVerified = input.pinVerified,
-            receiptCode = receipt,
-        )
-
-        mutex.withLock {
-            val cur = _state.value
-            val mbKey = MbCrypto.norm(mbNum)
-            val books = cur.books.toMutableList()
-            val bi = books.indexOfFirst { MbCrypto.norm(it.mbNumber) == mbKey }
-            if (bi < 0) {
-                books.add(0, MbBook(mbNum, work, "", "", now))
-            } else if (work.isNotEmpty() && books[bi].workName.isBlank()) {
-                books[bi] = books[bi].copy(workName = work)
+        val r = withContext(Dispatchers.IO) {
+            dir.mkdirs()
+            val sig = e.signaturePng?.let { png -> "sig_$id.png".also { File(dir, it).writeBytes(png) } }
+            val photo = e.photo?.takeIf { it.length() > 0 }?.let { from ->
+                // A photo that was taken but cannot be kept must not vanish silently.
+                "photo_$id.jpg".also { check(shrinkPhoto(from, File(dir, it))) { "photo" } }
             }
-
-            val pKey = MbCrypto.norm(person)
-            val persons = cur.persons.toMutableList()
-            val pi = persons.indexOfFirst { MbCrypto.norm(it.name) == pKey }
-            if (pi < 0) {
-                val pinHash = input.newPinToSet?.takeIf { it.length == 4 }?.let { MbCrypto.hashPin(person, it) } ?: ""
-                persons.add(
-                    0,
-                    PersonProfile(
-                        name = person,
-                        designation = desig,
-                        phone = phone,
-                        pinHash = pinHash,
-                        pinSalt = if (pinHash.isNotEmpty()) person else "",
-                        createdAt = now,
-                    )
-                )
-            } else {
-                val old = persons[pi]
-                val newPinHash = input.newPinToSet?.takeIf { it.length == 4 }?.let {
-                    val salt = old.pinSalt.ifBlank { old.name }
-                    MbCrypto.hashPin(salt, it)
-                } ?: old.pinHash
-                val newSalt = if (newPinHash.isNotEmpty()) old.pinSalt.ifBlank { old.name } else old.pinSalt
-                persons[pi] = old.copy(
-                    designation = desig.ifBlank { old.designation },
-                    phone = phone.ifBlank { old.phone },
-                    pinHash = newPinHash,
-                    pinSalt = newSalt,
-                )
-            }
-
-            val records = listOf(record) + cur.records
-            saveBooksLocked(books)
-            savePersonsLocked(persons)
-            saveRecordsLocked(records)
-            publishLocked(records, books, persons)
-        }
-        record
-    }
-
-    suspend fun upsertBook(
-        mbNumber: String,
-        workName: String,
-        officeIssueDate: String,
-        totalPages: String,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val clean = mbNumber.trim()
-        if (clean.isEmpty()) return@withContext false
-        mutex.withLock {
-            val cur = _state.value
-            val key = MbCrypto.norm(clean)
-            val list = cur.books.toMutableList()
-            val idx = list.indexOfFirst { MbCrypto.norm(it.mbNumber) == key }
-            if (idx >= 0) {
-                list[idx] = list[idx].copy(
-                    mbNumber = clean,
-                    workName = workName.trim(),
-                    officeIssueDate = officeIssueDate.trim(),
-                    totalPages = totalPages.trim(),
-                )
-            } else {
-                list.add(
-                    0,
-                    MbBook(
-                        mbNumber = clean,
-                        workName = workName.trim(),
-                        officeIssueDate = officeIssueDate.trim(),
-                        totalPages = totalPages.trim(),
-                        createdAt = System.currentTimeMillis(),
-                    )
-                )
-            }
-            saveBooksLocked(list)
-            publishLocked(cur.records, list, cur.persons)
-        }
-        true
-    }
-
-    suspend fun addBulkBooks(rawText: String, officeIssueDate: String): Int = withContext(Dispatchers.IO) {
-        val entries = mutableListOf<Pair<String, String>>()
-        for (line in rawText.lines()) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) continue
-            val hasWorkSep = trimmed.contains(" - ") || trimmed.contains(':') || trimmed.contains('|')
-            if (!hasWorkSep && trimmed.contains(',')) {
-                for (tok in trimmed.split(',')) {
-                    val m = tok.trim()
-                    if (m.isNotEmpty()) entries += m to ""
-                }
-            } else {
-                val parts = when {
-                    trimmed.contains(" - ") -> trimmed.split(" - ", limit = 2)
-                    trimmed.contains('|') -> trimmed.split('|', limit = 2)
-                    trimmed.contains(':') -> trimmed.split(':', limit = 2)
-                    else -> listOf(trimmed, "")
-                }
-                val m = parts[0].trim()
-                val w = parts.getOrNull(1)?.trim().orEmpty()
-                if (m.isNotEmpty()) entries += m to w
-            }
-        }
-        if (entries.isEmpty()) return@withContext 0
-
-        var added = 0
-        mutex.withLock {
-            val cur = _state.value
-            val list = cur.books.toMutableList()
-            val existing = list.mapTo(HashSet()) { MbCrypto.norm(it.mbNumber) }
-            val now = System.currentTimeMillis()
-            for ((mb, work) in entries) {
-                if (existing.add(MbCrypto.norm(mb))) {
-                    list.add(0, MbBook(mb, work, officeIssueDate.trim(), "", now))
-                    added++
-                }
-            }
-            if (added > 0) {
-                saveBooksLocked(list)
-                publishLocked(cur.records, list, cur.persons)
-            }
-        }
-        added
-    }
-
-    /**
-     * Renames or updates a book cleanly. Rejects collision if renaming onto a different existing MB.
-     */
-    suspend fun updateBook(
-        oldMbNumber: String,
-        newMbNumber: String,
-        workName: String,
-        officeIssueDate: String,
-        totalPages: String,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val cleanNew = newMbNumber.trim()
-        if (cleanNew.isEmpty()) return@withContext false
-        val oldKey = MbCrypto.norm(oldMbNumber)
-        val newKey = MbCrypto.norm(cleanNew)
-
-        mutex.withLock {
-            val cur = _state.value
-            val books = cur.books.toMutableList()
-            val idx = books.indexOfFirst { MbCrypto.norm(it.mbNumber) == oldKey }
-            if (idx < 0) return@withLock false
-            if (newKey != oldKey && books.any { MbCrypto.norm(it.mbNumber) == newKey }) {
-                return@withLock false // Collision with another MB
-            }
-            books[idx] = books[idx].copy(
-                mbNumber = cleanNew,
-                workName = workName.trim(),
-                officeIssueDate = officeIssueDate.trim(),
-                totalPages = totalPages.trim(),
+            val mb = e.mbNumber.trim()
+            val person = e.personName.trim()
+            MbRecord(
+                id, mb, e.workName.trim(), e.action, person, e.designation.trim(), e.phone.trim(), e.remarks.trim(),
+                now, sig, photo, e.pinVerified, MbCrypto.receiptCode(id, mb, person, now),
             )
-            val records = if (cleanNew != oldMbNumber) {
-                cur.records.map { r ->
-                    if (MbCrypto.norm(r.mbNumber) == oldKey) {
-                        r.copy(mbNumber = cleanNew, workName = workName.trim().ifBlank { r.workName })
-                    } else r
-                }
-            } else cur.records
-
-            saveBooksLocked(books)
-            if (records !== cur.records) saveRecordsLocked(records)
-            publishLocked(records, books, cur.persons)
-            true
         }
-    }
-
-    suspend fun deleteBook(mbNumber: String, alsoDeleteHistory: Boolean) = withContext(Dispatchers.IO) {
-        val key = MbCrypto.norm(mbNumber)
-        mutex.withLock {
-            val cur = _state.value
-            val books = cur.books.filterNot { MbCrypto.norm(it.mbNumber) == key }
-            val records = if (alsoDeleteHistory) {
-                val toDrop = cur.records.filter { MbCrypto.norm(it.mbNumber) == key }
-                for (r in toDrop) deleteMediaFiles(r)
-                cur.records.filterNot { MbCrypto.norm(it.mbNumber) == key }
-            } else cur.records
-
-            saveBooksLocked(books)
-            if (alsoDeleteHistory) saveRecordsLocked(records)
-            publishLocked(records, books, cur.persons)
-        }
-    }
-
-    suspend fun upsertPerson(
-        name: String,
-        designation: String,
-        phone: String,
-        newPin: String? = null,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val clean = name.trim()
-        if (clean.isEmpty()) return@withContext false
-        val key = MbCrypto.norm(clean)
-        mutex.withLock {
-            val cur = _state.value
-            val persons = cur.persons.toMutableList()
-            val idx = persons.indexOfFirst { MbCrypto.norm(it.name) == key }
-            if (idx < 0) {
-                val pinHash = newPin?.takeIf { it.length == 4 }?.let { MbCrypto.hashPin(clean, it) } ?: ""
-                persons.add(
-                    0,
-                    PersonProfile(
-                        name = clean,
-                        designation = designation.trim(),
-                        phone = phone.trim(),
-                        pinHash = pinHash,
-                        pinSalt = if (pinHash.isNotEmpty()) clean else "",
-                        createdAt = System.currentTimeMillis(),
-                    )
-                )
-            } else {
-                val old = persons[idx]
-                val salt = old.pinSalt.ifBlank { old.name }
-                val pinHash = newPin?.takeIf { it.length == 4 }?.let { MbCrypto.hashPin(salt, it) } ?: old.pinHash
-                persons[idx] = old.copy(
-                    name = clean,
-                    designation = designation.trim(),
-                    phone = phone.trim(),
-                    pinHash = pinHash,
-                    pinSalt = if (pinHash.isNotEmpty()) salt else old.pinSalt,
-                )
-            }
-            savePersonsLocked(persons)
-            publishLocked(cur.records, cur.books, persons)
-        }
-        true
-    }
-
-    /**
-     * Renames or updates a person while preserving pinSalt (so their existing PIN keeps working)
-     * and rejecting collisions with another existing person.
-     */
-    suspend fun updatePerson(
-        oldName: String,
-        newName: String,
-        designation: String,
-        phone: String,
-        newPin: String? = null,
-        clearPin: Boolean = false,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val cleanNew = newName.trim()
-        if (cleanNew.isEmpty()) return@withContext false
-        val oldKey = MbCrypto.norm(oldName)
-        val newKey = MbCrypto.norm(cleanNew)
-
-        mutex.withLock {
-            val cur = _state.value
-            val persons = cur.persons.toMutableList()
-            val idx = persons.indexOfFirst { MbCrypto.norm(it.name) == oldKey }
-            if (idx < 0) return@withLock false
-            if (newKey != oldKey && persons.any { MbCrypto.norm(it.name) == newKey }) {
-                return@withLock false // Collision with another person
-            }
-            val old = persons[idx]
-            val keptSalt = old.pinSalt.ifBlank { old.name }
-            val (hash, salt) = when {
-                clearPin -> "" to ""
-                !newPin.isNullOrBlank() && newPin.length == 4 -> MbCrypto.hashPin(keptSalt, newPin) to keptSalt
-                else -> old.pinHash to if (old.pinHash.isNotBlank()) keptSalt else ""
-            }
-            persons[idx] = old.copy(
-                name = cleanNew,
-                designation = designation.trim(),
-                phone = phone.trim(),
-                pinHash = hash,
-                pinSalt = salt,
-            )
-            val records = if (cleanNew != oldName) {
-                cur.records.map { r ->
-                    if (MbCrypto.norm(r.personName) == oldKey) {
-                        r.copy(
-                            personName = cleanNew,
-                            designation = designation.trim().ifBlank { r.designation },
-                            phone = phone.trim().ifBlank { r.phone },
-                        )
-                    } else r
-                }
-            } else cur.records
-
-            savePersonsLocked(persons)
-            if (records !== cur.records) saveRecordsLocked(records)
-            publishLocked(records, cur.books, persons)
-            true
-        }
-    }
-
-    suspend fun resetPersonPin(personName: String) = withContext(Dispatchers.IO) {
-        val key = MbCrypto.norm(personName)
-        mutex.withLock {
-            val cur = _state.value
-            val persons = cur.persons.map {
-                if (MbCrypto.norm(it.name) == key) it.copy(pinHash = "", pinSalt = "") else it
-            }
-            savePersonsLocked(persons)
-            publishLocked(cur.records, cur.books, persons)
-        }
-    }
-
-    suspend fun deletePerson(personName: String) = withContext(Dispatchers.IO) {
-        val key = MbCrypto.norm(personName)
-        mutex.withLock {
-            val cur = _state.value
-            val persons = cur.persons.filterNot { MbCrypto.norm(it.name) == key }
-            savePersonsLocked(persons)
-            publishLocked(cur.records, cur.books, persons)
-        }
-    }
-
-    suspend fun updateRecord(
-        id: String,
-        mbNumber: String,
-        workName: String,
-        action: MbAction,
-        personName: String,
-        designation: String,
-        phone: String,
-        remarks: String,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val cleanMb = mbNumber.trim()
-        val cleanPerson = personName.trim()
-        if (cleanMb.isEmpty() || cleanPerson.isEmpty()) return@withContext false
-
-        mutex.withLock {
-            val cur = _state.value
-            val records = cur.records.toMutableList()
-            val idx = records.indexOfFirst { it.id == id }
-            if (idx < 0) return@withLock false
-            records[idx] = records[idx].copy(
-                mbNumber = cleanMb,
-                workName = workName.trim(),
-                action = action,
-                personName = cleanPerson,
-                designation = designation.trim(),
-                phone = phone.trim(),
-                remarks = remarks.trim(),
-            )
-            saveRecordsLocked(records)
-            publishLocked(records, cur.books, cur.persons)
-            true
-        }
-    }
-
-    suspend fun deleteRecord(id: String) = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val cur = _state.value
-            val victim = cur.records.firstOrNull { it.id == id } ?: return@withLock
-            deleteMediaFiles(victim)
-            val records = cur.records.filterNot { it.id == id }
-            saveRecordsLocked(records)
-            publishLocked(records, cur.books, cur.persons)
-        }
-    }
-
-    /**
-     * Merges a JSON backup safely (adds missing books, persons, and records without overwriting existing entries).
-     */
-    suspend fun importBackupJson(rawJson: String): ImportResult = withContext(Dispatchers.IO) {
-        val root = JSONObject(rawJson)
-        val inBooks = parseBooksArray(root.optJSONArray("books") ?: JSONArray())
-        val inPersons = parsePersonsArray(root.optJSONArray("persons") ?: JSONArray())
-        val inRecords = parseRecordsArray(root.optJSONArray("records") ?: JSONArray())
-
-        var addedB = 0
-        var addedP = 0
-        var addedR = 0
-        mutex.withLock {
-            val cur = _state.value
-            val books = cur.books.toMutableList()
-            val bookKeys = books.mapTo(HashSet()) { MbCrypto.norm(it.mbNumber) }
-            for (b in inBooks) {
-                if (bookKeys.add(MbCrypto.norm(b.mbNumber))) {
-                    books += b
-                    addedB++
-                }
-            }
-            val persons = cur.persons.toMutableList()
-            val personKeys = persons.mapTo(HashSet()) { MbCrypto.norm(it.name) }
-            for (p in inPersons) {
-                if (personKeys.add(MbCrypto.norm(p.name))) {
-                    persons += p
-                    addedP++
-                }
-            }
-            val records = cur.records.toMutableList()
-            val recIds = records.mapTo(HashSet()) { it.id }
-            for (r in inRecords) {
-                if (recIds.add(r.id)) {
-                    records += r
-                    addedR++
-                }
-            }
-            records.sortByDescending { it.timestamp }
-
-            if (addedB > 0) saveBooksLocked(books)
-            if (addedP > 0) savePersonsLocked(persons)
-            if (addedR > 0) saveRecordsLocked(records)
-            if (addedB + addedP + addedR > 0) {
-                publishLocked(records, books, persons)
-            }
-        }
-        ImportResult(addedB, addedP, addedR)
-    }
-
-    // ---- Internal Resilient Load & Atomic Backup Save ----
-
-    private suspend fun loadAllInternal() = mutex.withLock {
-        val records = loadArrayResilient(recordsFile) { parseRecordsArray(it) }
-            .sortedByDescending { it.timestamp }
-        val books = loadArrayResilient(booksFile) { parseBooksArray(it) }
-        val persons = loadArrayResilient(personsFile) { parsePersonsArray(it) }
-        publishLocked(records, books, persons)
-    }
-
-    private fun <T> loadArrayResilient(file: File, parser: (JSONArray) -> List<T>): List<T> {
-        val primary = runCatching {
-            if (file.exists() && file.length() > 0) parser(JSONArray(file.readText())) else null
-        }.getOrNull()
-        if (primary != null) return primary
-
-        // Fallback to automatic .bak file if primary was interrupted mid-write
-        val bak = File(file.parentFile, "${file.name}.bak")
-        val recovered = runCatching {
-            if (bak.exists() && bak.length() > 0) parser(JSONArray(bak.readText())) else null
-        }.getOrNull()
-        return recovered ?: emptyList()
-    }
-
-    private fun parseRecordsArray(arr: JSONArray): List<MbRecord> {
-        val out = mutableListOf<MbRecord>()
-        for (i in 0 until arr.length()) {
-            runCatching {
-                val o = arr.getJSONObject(i)
-                val id = o.getString("id")
-                val mb = o.getString("mbNumber")
-                val person = o.getString("personName")
-                val ts = o.getLong("timestamp")
-                out += MbRecord(
-                    id = id,
-                    mbNumber = mb,
-                    workName = o.optString("workName", ""),
-                    action = MbAction.fromWire(o.optString("action", "ISSUE")),
-                    personName = person,
-                    designation = o.optString("designation", ""),
-                    phone = o.optString("phone", ""),
-                    remarks = o.optString("remarks", ""),
-                    timestamp = ts,
-                    // Only plain names of the app's own picture files (never paths like ../records.json)
-                    signatureFile = o.optString("signatureFile", "").takeIf { isOwnMediaName(it, "sig_") },
-                    photoFile = o.optString("photoFile", "").takeIf { isOwnMediaName(it, "photo_") },
-                    pinVerified = o.optBoolean("pinVerified", false),
-                    receiptCode = o.optString("receiptCode", "").ifBlank {
-                        MbCrypto.receiptCode(id, mb, person, ts)
+        try {
+            change { s ->
+                s.with(
+                    records = listOf(r) + s.records,
+                    books = s.books.upsert({ sameKey(it.mbNumber, r.mbNumber) }) { old ->
+                        old?.copy(workName = old.workName.ifBlank { r.workName }) ?: MbBook(r.mbNumber, r.workName, createdAt = now)
+                    },
+                    persons = s.persons.upsert({ sameKey(it.name, r.personName) }) { old ->
+                        (old ?: PersonProfile(r.personName, createdAt = now)).let {
+                            it.copy(designation = r.designation.ifBlank { it.designation }, phone = r.phone.ifBlank { it.phone })
+                        }.withPin(e.newPin)
                     },
                 )
             }
+        } catch (t: Throwable) {
+            deletePictures(r)
+            throw t
         }
-        return out
+        e.photo?.delete()
+        return r
     }
 
-    private fun parseBooksArray(arr: JSONArray): List<MbBook> {
-        val out = mutableListOf<MbBook>()
-        val now = System.currentTimeMillis()
-        for (i in 0 until arr.length()) {
-            runCatching {
-                val o = arr.getJSONObject(i)
-                out += MbBook(
-                    mbNumber = o.getString("mbNumber"),
-                    workName = o.optString("workName", ""),
-                    officeIssueDate = o.optString("officeIssueDate", ""),
-                    totalPages = o.optString("totalPages", ""),
-                    createdAt = o.optLong("createdAt", now),
-                )
-            }
+    /** Changes an entry and marks it as changed, because PIN, signature and photo belong to the old text. */
+    suspend fun updateRecord(new: MbRecord): Boolean {
+        if (new.mbNumber.isBlank() || new.personName.isBlank()) return false
+        return change { s ->
+            val old = s.records.firstOrNull { it.id == new.id } ?: return@change null
+            if (new == old) return@change s
+            val marked = new.copy(mbNumber = new.mbNumber.trim(), personName = new.personName.trim(), editedAt = System.currentTimeMillis())
+            s.with(records = s.records.map { if (it.id == new.id) marked else it })
         }
-        return out
     }
 
-    private fun parsePersonsArray(arr: JSONArray): List<PersonProfile> {
-        val out = mutableListOf<PersonProfile>()
-        val now = System.currentTimeMillis()
-        for (i in 0 until arr.length()) {
-            runCatching {
-                val o = arr.getJSONObject(i)
-                out += PersonProfile(
-                    name = o.getString("name"),
-                    designation = o.optString("designation", ""),
-                    phone = o.optString("phone", ""),
-                    pinHash = o.optString("pinHash", ""),
-                    pinSalt = o.optString("pinSalt", ""),
-                    createdAt = o.optLong("createdAt", now),
-                )
-            }
+    suspend fun deleteRecord(id: String) {
+        var gone: MbRecord? = null
+        change { s ->
+            gone = s.records.firstOrNull { it.id == id }
+            s.with(records = s.records.filterNot { it.id == id })
         }
-        return out
+        gone?.let(::deletePictures) // only after the entry is really gone
     }
 
-    private fun saveRecordsLocked(list: List<MbRecord>) {
-        val arr = JSONArray()
-        for (r in list) {
-            arr.put(
-                JSONObject()
-                    .put("id", r.id)
-                    .put("mbNumber", r.mbNumber)
-                    .put("workName", r.workName)
-                    .put("action", r.action.wire)
-                    .put("personName", r.personName)
-                    .put("designation", r.designation)
-                    .put("phone", r.phone)
-                    .put("remarks", r.remarks)
-                    .put("timestamp", r.timestamp)
-                    .put("signatureFile", r.signatureFile ?: "")
-                    .put("photoFile", r.photoFile ?: "")
-                    .put("pinVerified", r.pinVerified)
-                    .put("receiptCode", r.receiptCode)
+    private fun deletePictures(r: MbRecord) =
+        listOfNotNull(r.signatureFile, r.photoFile).forEach { File(dir, it).delete() }
+
+    // ---- books
+
+    /** Adds or changes a book. False when [new] would take the number of another book. */
+    suspend fun saveBook(oldNumber: String?, new: MbBook): Boolean {
+        val b = new.copy(mbNumber = new.mbNumber.trim(), workName = new.workName.trim())
+        if (b.mbNumber.isEmpty()) return false
+        return change { s ->
+            val renamed = oldNumber != null && !sameKey(oldNumber, b.mbNumber)
+            if (renamed && (s.findBook(b.mbNumber) != null || s.latestFor(b.mbNumber) != null)) return@change null
+            val key = oldNumber ?: b.mbNumber
+            s.with(
+                books = s.books.upsert({ sameKey(it.mbNumber, key) }) { old ->
+                    b.copy(createdAt = old?.createdAt ?: System.currentTimeMillis())
+                },
+                records = if (oldNumber == null || oldNumber == b.mbNumber) s.records else s.records.map {
+                    if (sameKey(it.mbNumber, oldNumber)) it.copy(mbNumber = b.mbNumber) else it
+                },
             )
         }
-        writeAtomicWithBackup(recordsFile, arr.toString())
     }
 
-    private fun saveBooksLocked(list: List<MbBook>) {
-        val arr = JSONArray()
-        for (b in list) {
-            arr.put(
-                JSONObject()
-                    .put("mbNumber", b.mbNumber)
-                    .put("workName", b.workName)
-                    .put("officeIssueDate", b.officeIssueDate)
-                    .put("totalPages", b.totalPages)
-                    .put("createdAt", b.createdAt)
+    /** "101, 102" or one "number - work" per line. Returns how many were new. */
+    suspend fun addBooks(text: String, officeIssueDate: String): Int {
+        val wanted = parseBooks(text)
+        var added = 0
+        change { s ->
+            val have = s.books.mapTo(HashSet()) { MbCrypto.norm(it.mbNumber) }
+            val now = System.currentTimeMillis()
+            val new = wanted.filter { have.add(MbCrypto.norm(it.first)) }
+                .map { (n, w) -> MbBook(n, w, officeIssueDate.trim(), createdAt = now) }
+            added = new.size
+            if (new.isEmpty()) null else s.with(books = new + s.books)
+        }
+        return added
+    }
+
+    suspend fun deleteBook(number: String, withHistory: Boolean) {
+        var gone = emptyList<MbRecord>()
+        change { s ->
+            if (withHistory) gone = s.timeline(number)
+            s.with(
+                books = s.books.filterNot { sameKey(it.mbNumber, number) },
+                records = if (withHistory) s.records - gone.toSet() else s.records,
             )
         }
-        writeAtomicWithBackup(booksFile, arr.toString())
+        gone.forEach(::deletePictures)
     }
 
-    private fun savePersonsLocked(list: List<PersonProfile>) {
-        val arr = JSONArray()
-        for (p in list) {
-            arr.put(
-                JSONObject()
-                    .put("name", p.name)
-                    .put("designation", p.designation)
-                    .put("phone", p.phone)
-                    .put("pinHash", p.pinHash)
-                    .put("pinSalt", p.pinSalt)
-                    .put("createdAt", p.createdAt)
-            )
-        }
-        writeAtomicWithBackup(personsFile, arr.toString())
+    // ---- persons and their PINs
+
+    private fun PersonProfile.withPin(pin: String?): PersonProfile {
+        if (pin?.length != 4) return this
+        // The salt stays when a person is renamed, so that the PIN stays valid.
+        val salt = pinSalt.ifBlank { name }
+        return copy(pinHash = MbCrypto.hashPin(salt, pin), pinSalt = salt)
     }
 
-    private fun writeAtomicWithBackup(target: File, content: String) {
-        mbDir.mkdirs()
-        if (target.exists() && target.length() > 2) {
-            val bak = File(target.parentFile, "${target.name}.bak")
-            runCatching { target.copyTo(bak, overwrite = true) }
-        }
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeText(content, Charsets.UTF_8)
-        if (!tmp.renameTo(target)) {
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
-        }
-    }
-
-    private fun publishLocked(
-        records: List<MbRecord>,
-        books: List<MbBook>,
-        persons: List<PersonProfile>,
-    ) {
-        val sorted = records.sortedByDescending { it.timestamp }
-        val latestByMb = LinkedHashMap<String, MbRecord>()
-        for (r in sorted) {
-            val k = MbCrypto.norm(r.mbNumber)
-            if (!latestByMb.containsKey(k)) latestByMb[k] = r
-        }
-        val allBookKeys = HashSet<String>()
-        books.forEach { allBookKeys.add(MbCrypto.norm(it.mbNumber)) }
-        latestByMb.keys.forEach { allBookKeys.add(it) }
-
-        val givenIds = latestByMb.values
-            .filter { it.action == MbAction.ISSUE }
-            .mapTo(HashSet()) { it.id }
-
-        val stats = MbStats(
-            totalBooks = allBookKeys.size,
-            givenOutCount = givenIds.size,
-            withMeCount = (allBookKeys.size - givenIds.size).coerceAtLeast(0),
-            currentlyGivenRecordIds = givenIds,
-            latestByMb = latestByMb,
-        )
-        _state.value = MbState(
-            loaded = true,
-            records = sorted,
-            books = books,
-            persons = persons,
-            stats = stats,
-        )
-        _changeEvents.tryEmit("mb")
-    }
-
-    private fun deleteMediaFiles(r: MbRecord) {
-        r.signatureFile?.let { runCatching { File(mbDir, it).delete() } }
-        r.photoFile?.let { runCatching { File(mbDir, it).delete() } }
-    }
-
-    private fun compressPhotoWithExif(src: File, dst: File): Boolean = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(src.absolutePath, bounds)
-        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-        var sample = 1
-        while (maxDim / sample > 1280) sample *= 2
-
-        val decoded = BitmapFactory.decodeFile(
-            src.absolutePath,
-            BitmapFactory.Options().apply { inSampleSize = sample },
-        ) ?: return false
-
-        val exif = runCatching { ExifInterface(src.absolutePath) }.getOrNull()
-        val deg = when (exif?.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
-        }
-        val rotated = if (deg != 0f) {
-            val m = Matrix().apply { postRotate(deg) }
-            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, m, true).also {
-                if (it !== decoded) decoded.recycle()
+    /** Adds or changes a person. False when the new name belongs to somebody else. */
+    suspend fun savePerson(
+        oldName: String?, name: String, designation: String, phone: String, newPin: String? = null, clearPin: Boolean = false,
+    ): Boolean {
+        val clean = name.trim().ifEmpty { return false }
+        return change { s ->
+            if (oldName == null || !sameKey(oldName, clean)) {
+                if (s.findPerson(clean) != null) return@change null
             }
-        } else decoded
-
-        val finalBmp = if (maxOf(rotated.width, rotated.height) > 1024) {
-            val scale = 1024f / maxOf(rotated.width, rotated.height)
-            Bitmap.createScaledBitmap(
-                rotated,
-                (rotated.width * scale).toInt().coerceAtLeast(1),
-                (rotated.height * scale).toInt().coerceAtLeast(1),
-                true,
-            ).also { if (it !== rotated) rotated.recycle() }
-        } else rotated
-
-        FileOutputStream(dst).use { out ->
-            finalBmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            val key = oldName ?: clean
+            s.with(
+                persons = s.persons.upsert({ sameKey(it.name, key) }) { old ->
+                    val base = old ?: PersonProfile(clean, createdAt = System.currentTimeMillis())
+                    val salted = if (base.hasPin) base.copy(pinSalt = base.pinSalt.ifBlank { base.name }) else base.copy(pinSalt = "")
+                    val p = salted.copy(name = clean, designation = designation.trim(), phone = phone.trim())
+                    if (clearPin) p.copy(pinHash = "", pinSalt = "") else p.withPin(newPin)
+                },
+                records = if (oldName == null || oldName == clean) s.records else s.records.map {
+                    if (sameKey(it.personName, oldName)) it.copy(personName = clean) else it
+                },
+            )
         }
-        finalBmp.recycle()
-        true
-    }.getOrDefault(false)
+    }
+
+    suspend fun resetPin(name: String) {
+        change { s -> s.with(persons = s.persons.map { if (sameKey(it.name, name)) it.copy(pinHash = "", pinSalt = "") else it }) }
+    }
+
+    suspend fun deletePerson(name: String) {
+        change { s -> s.with(persons = s.persons.filterNot { sameKey(it.name, name) }) }
+    }
+
+    /** Checks a person's PIN; after 5 wrong ones it has to rest, longer each time. */
+    fun checkPin(p: PersonProfile, pin: String): PinGuard.Verdict =
+        guard.check(MbCrypto.norm(p.name), MbCrypto.hashFor(p, pin), p.pinHash)
+
+    fun pinWaitSeconds(p: PersonProfile): Long = guard.secondsToWait(MbCrypto.norm(p.name))
+
+    // ---- backups
+
+    /** One copy of the register per day, the last 7 days, for mistakes noticed later. */
+    private fun autoBackup(s: MbState) {
+        if (s.records.isEmpty() && s.books.isEmpty() && s.persons.isEmpty()) return
+        val today = File(autoDir, "${Formatters.todayKey()}.json")
+        if (today.exists()) return
+        SafeFile(today).save(MbExporter.json(s, withPins = true))
+        autoBackups().drop(7).forEach { File(autoDir, "$it.json").delete() }
+    }
+
+    /** Days with a copy, newest first. */
+    fun autoBackups(): List<String> =
+        autoDir.list().orEmpty().filter { it.endsWith(".json") }.map { it.removeSuffix(".json") }.sortedDescending()
+
+    suspend fun restoreAuto(day: String): ImportResult = File(autoDir, "$day.json").inputStream().use { import(it) }
+
+    /**
+     * Merges a backup, with pictures (ZIP) or without (JSON). It only adds what is missing and never
+     * changes what is there. Throws when the file is not a backup.
+     */
+    suspend fun import(input: InputStream): ImportResult = withContext(Dispatchers.IO) {
+        val pictures = LinkedHashMap<String, ByteArray>()
+        val json = readBackup(input, pictures)
+        val root = JSONObject(json)
+        require(root.has("records") || root.has("books") || root.has("persons")) { "not a backup" }
+        var result = ImportResult(0, 0, 0)
+        change { s ->
+            fun <T> missing(have: List<T>, all: List<T>, key: (T) -> String): List<T> {
+                val seen = have.mapTo(HashSet(), key)
+                return all.filter { seen.add(key(it)) }
+            }
+            val books = missing(s.books, MbJson.books(root.optJSONArray("books"))) { MbCrypto.norm(it.mbNumber) }
+            val persons = missing(s.persons, MbJson.persons(root.optJSONArray("persons"))) { MbCrypto.norm(it.name) }
+            val records = missing(s.records, MbJson.records(root.optJSONArray("records"))) { it.id }
+            val needed = (s.records + records).flatMap { listOfNotNull(it.signatureFile, it.photoFile) }.toSet()
+            var saved = 0
+            dir.mkdirs() // a new phone
+            for ((name, bytes) in pictures) {
+                val f = File(dir, name)
+                if (name in needed && !f.exists()) {
+                    f.writeBytes(bytes)
+                    saved++
+                }
+            }
+            result = ImportResult(books.size, persons.size, records.size, saved)
+            s.with(records + s.records, s.books + books, s.persons + persons)
+        }
+        result
+    }
+
+    private fun readBackup(input: InputStream, pictures: MutableMap<String, ByteArray>): String {
+        val all = input.readBytes()
+        val zipped = all.size > 4 && all[0] == 'P'.code.toByte() && all[1] == 'K'.code.toByte()
+        if (!zipped) return all.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+        var json: String? = null
+        ZipInputStream(ByteArrayInputStream(all)).use { zip ->
+            while (true) {
+                val name = (zip.nextEntry ?: break).name.substringAfterLast('/')
+                if (name == MbExporter.BACKUP_JSON) json = zip.readBytes().toString(Charsets.UTF_8)
+                if (MbJson.isPictureName(name)) pictures[name] = zip.readBytes()
+            }
+        }
+        return requireNotNull(json) { "not a backup" }
+    }
 
     companion object {
-        const val DIR_NAME = "mb"
-        private const val CAMERA_CACHE_DIR = "mb_camera"
-        private val SAFE_MEDIA_RE = Regex("^[a-zA-Z0-9_.-]+$")
+        internal fun parseBooks(text: String): List<Pair<String, String>> = text.lines().map { it.trim() }.flatMap { line ->
+            val sep = listOf(" - ", "|", ":").firstOrNull { it in line }
+            when {
+                sep != null -> listOf(line.substringBefore(sep).trim() to line.substringAfter(sep).trim())
+                else -> line.split(',').map { it.trim() to "" }
+            }
+        }.filter { it.first.isNotEmpty() }
     }
 }

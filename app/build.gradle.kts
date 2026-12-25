@@ -19,8 +19,9 @@ android {
         applicationId = "app.filesetu"
         minSdk = 26
         targetSdk = 36
-        versionCode = 46
-        versionName = "1.0.23"
+        versionCode = 47
+        versionName = "1.1.0"
+        manifestPlaceholders["appLabel"] = "FileSetu"
     }
 
     signingConfigs {
@@ -35,6 +36,11 @@ android {
     }
 
     buildTypes {
+        // Installs beside the published app, with data of its own.
+        debug {
+            applicationIdSuffix = ".test"
+            manifestPlaceholders["appLabel"] = "FileSetu Test"
+        }
         release {
             isMinifyEnabled = false
             if (keyProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
@@ -46,6 +52,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+    testOptions { unitTests.isReturnDefaultValues = true }
     packaging {
         resources {
             excludes += setOf(

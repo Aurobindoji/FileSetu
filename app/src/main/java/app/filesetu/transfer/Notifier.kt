@@ -8,153 +8,87 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import app.filesetu.MainActivity
+import app.filesetu.R
 import app.filesetu.TransferService
 import app.filesetu.core.AppLang
 import app.filesetu.core.Formatters
 import app.filesetu.core.trFor
 import java.util.concurrent.atomic.AtomicInteger
 
-object Notifier {
-    const val CH_TRANSFER = "transfer"
-    const val CH_RECEIVED = "received"
-    const val CH_INCOMING_REQ = "incoming_req"
-    const val ONGOING_ID = 1
+class Notifier(private val ctx: Context, private val lang: () -> AppLang) {
+    private val nm = ctx.getSystemService(NotificationManager::class.java)
+    private val counter = AtomicInteger()
 
-    private val arrivalCounter = AtomicInteger(100)
+    private fun t(hi: String, en: String) = trFor(lang(), hi, en)
 
-    fun ensureChannels(ctx: Context) {
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(
-            NotificationChannel(CH_TRANSFER, "FileSetu Server", NotificationManager.IMPORTANCE_LOW)
-                .apply { setShowBadge(false) }
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CH_RECEIVED, "Files & Notes", NotificationManager.IMPORTANCE_DEFAULT)
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(CH_INCOMING_REQ, "Incoming File Approval", NotificationManager.IMPORTANCE_HIGH)
-                .apply {
-                    enableVibration(true)
-                    setShowBadge(true)
-                }
-        )
+    init {
+        fun channel(id: String, name: String, importance: Int) = nm.createNotificationChannel(NotificationChannel(id, name, importance))
+        channel(SERVER, "FileSetu Server", NotificationManager.IMPORTANCE_LOW)
+        channel(RECEIVED, "Files & Notes", NotificationManager.IMPORTANCE_DEFAULT)
+        channel(ASK, "Incoming File Approval", NotificationManager.IMPORTANCE_HIGH)
     }
 
-    fun ongoing(ctx: Context, pin: String, url: String, lang: AppLang): Notification {
-        ensureChannels(ctx)
-        val openPi = PendingIntent.getActivity(
-            ctx, 0,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val stopPi = PendingIntent.getService(
-            ctx, 1,
-            Intent(ctx, TransferService::class.java).setAction(TransferService.ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val title = trFor(lang, "FileSetu चालू है — PIN: $pin", "FileSetu running — PIN: $pin")
-        val text = url.ifBlank { trFor(lang, "Wi-Fi या Hotspot से जुड़ें", "Connect to Wi-Fi or Hotspot") }
-        val stopLabel = trFor(lang, "बंद करें", "Stop")
+    private val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    private fun openApp() =
+        PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
 
-        return NotificationCompat.Builder(ctx, CH_TRANSFER)
-            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
-            .setContentTitle(title)
-            .setContentText(text)
+    private fun toService(code: Int, action: String, id: String? = null) =
+        PendingIntent.getService(ctx, code, Intent(ctx, TransferService::class.java).setAction(action).putExtra(TransferService.EXTRA_ID, id), flags)
+
+    private fun build(channel: String, title: String, text: String = "") = NotificationCompat.Builder(ctx, channel)
+        .setSmallIcon(R.drawable.ic_stat_filesetu)
+        .setContentTitle(title)
+        .setContentText(text)
+        .setContentIntent(openApp())
+
+    /** Shown as long as the server runs. */
+    fun server(pin: String, url: String): Notification {
+        val name = t("FileSetu चालू है", "FileSetu is on")
+        return build(SERVER, if (pin.isEmpty()) name else "$name — PIN: $pin", url.ifEmpty { t("Wi-Fi या Hotspot से जुड़ें", "Connect to Wi-Fi or hotspot") })
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(openPi)
-            .addAction(0, stopLabel, stopPi)
-            // On the lock screen show it without the PIN (the PIN is the only key to the files).
+            .setShowWhen(false)
+            .addAction(0, t("बंद करें", "Stop"), toService(1, TransferService.ACTION_STOP))
+            // Without the PIN on the lock screen: it is the only key to the files.
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(
-                NotificationCompat.Builder(ctx, CH_TRANSFER)
-                    .setSmallIcon(android.R.drawable.stat_sys_upload_done)
-                    .setContentTitle(trFor(lang, "FileSetu चालू है", "FileSetu running"))
-                    .setOngoing(true)
-                    .build()
-            )
+            .setPublicVersion(build(SERVER, name).build())
             .build()
     }
 
-    fun updateOngoing(ctx: Context, pin: String, url: String, lang: AppLang) {
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        nm.notify(ONGOING_ID, ongoing(ctx, pin, url, lang))
-    }
+    fun showServer(pin: String, url: String) = post(SERVER_ID, server(pin, url))
 
-    fun incomingApproval(ctx: Context, req: PendingUpload, lang: AppLang) {
-        ensureChannels(ctx)
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        val nid = requestNotificationId(req.id)
+    private fun askId(id: String) = 1000 + (id.hashCode() and 0x3FFFFF) * 3
 
-        val openPi = PendingIntent.getActivity(
-            ctx, nid,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val acceptPi = PendingIntent.getService(
-            ctx, nid + 1,
-            Intent(ctx, TransferService::class.java)
-                .setAction(TransferService.ACTION_ACCEPT_UPLOAD)
-                .putExtra(TransferService.EXTRA_REQ_ID, req.id),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val rejectPi = PendingIntent.getService(
-            ctx, nid + 2,
-            Intent(ctx, TransferService::class.java)
-                .setAction(TransferService.ACTION_REJECT_UPLOAD)
-                .putExtra(TransferService.EXTRA_REQ_ID, req.id),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-
-        val sizeTxt = if (req.size > 0) Formatters.formatBytes(req.size) else ""
-        val title = trFor(lang, "📥 PC से फ़ाइल आ रही है", "📥 File incoming from PC")
-        val body = trFor(
-            lang,
-            "${req.name}${if (sizeTxt.isNotEmpty()) " ($sizeTxt)" else ""} — स्वीकार करें या अस्वीकार?",
-            "${req.name}${if (sizeTxt.isNotEmpty()) " ($sizeTxt)" else ""} — Accept or Reject?",
-        )
-
-        val notif = NotificationCompat.Builder(ctx, CH_INCOMING_REQ)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+    fun ask(req: PendingUpload) {
+        val id = askId(req.id)
+        val first = req.files.first().name
+        val text = if (req.files.size == 1) "$first (${Formatters.bytes(req.totalSize)})" else
+            t("${req.files.size} फ़ाइलें (${Formatters.bytes(req.totalSize)}): $first ...", "${req.files.size} files (${Formatters.bytes(req.totalSize)}): $first ...")
+        post(id, build(ASK, t("PC फ़ाइल भेजना चाहता है", "A PC wants to send files"), text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setSubText(req.from)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setContentIntent(openPi)
-            .addAction(0, trFor(lang, "✓ स्वीकार करें", "✓ Accept"), acceptPi)
-            .addAction(0, trFor(lang, "✕ अस्वीकार", "✕ Reject"), rejectPi)
-            .build()
-
-        runCatching { nm.notify(nid, notif) }
+            .setTimeoutAfter(125_000)
+            .addAction(0, t("✓ स्वीकार करें", "✓ Accept"), toService(id + 1, TransferService.ACTION_ACCEPT, req.id))
+            .addAction(0, t("✕ अस्वीकार", "✕ Refuse"), toService(id + 2, TransferService.ACTION_REFUSE, req.id))
+            .build())
     }
 
-    fun cancelIncomingApproval(ctx: Context, reqId: String) {
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        nm.cancel(requestNotificationId(reqId))
+    fun answered(id: String) = nm.cancel(askId(id))
+
+    fun arrived(title: String, text: String) =
+        post(100 + counter.getAndIncrement() % 20, build(RECEIVED, title, text).setAutoCancel(true).build())
+
+    /** Without the permission for notifications this does nothing; the app shows everything too. */
+    private fun post(id: Int, n: Notification) {
+        runCatching { nm.notify(id, n) }
     }
 
-    fun arrived(ctx: Context, title: String, body: String) {
-        ensureChannels(ctx)
-        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        val openPi = PendingIntent.getActivity(
-            ctx, 2,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val notif = NotificationCompat.Builder(ctx, CH_RECEIVED)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setAutoCancel(true)
-            .setContentIntent(openPi)
-            .build()
-        val id = 100 + (arrivalCounter.getAndIncrement() % 50)
-        runCatching { nm.notify(id, notif) }
+    companion object {
+        const val SERVER_ID = 1
+        private const val SERVER = "transfer"
+        private const val RECEIVED = "received"
+        private const val ASK = "incoming_req"
     }
-
-    private fun requestNotificationId(reqId: String): Int =
-        300 + (reqId.hashCode() and 0x7FFF) % 500
 }
